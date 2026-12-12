@@ -41,7 +41,7 @@ const controls=[
  ['Explorers'],['two','Enable B'],['mode','Loop',['eye','silent','talk']],['bridge','Image link',['real','shuffled','off']],
  ['gain','Image gain',0,.2,.01],['frame','Frame gain',0,.1,.01],['fatigue','Fatigue',0,2,.1],
  ['Work limits'],['delay','Rest · ms',300,10000,100],['interval','Qwen · sec',2,180,1],['minutes','Pause · min',1,480,1],
- ['Conversation'],['clock','Local clock'],['notify','Message me'],['peer','Talk to peer'],['talk','Vote · sec',30,1800,1],
+ ['Conversation'],['clock','Local clock'],['notify','Message me'],['peer','Talk to peer'],['share','Share image labels'],['talk','Vote · sec',30,1800,1],
  ['Painting'],['paint','Permission',['off','manual','auto']],['source','Paint from',['eye','frame']],['limit','Session cap',0,50,1],['cooldown','Rest · sec',60,3600,1]]
 for(let [k,label,x,y,z] of controls){
  if(!label){$('panel').insertAdjacentHTML('beforeend','<hr><h2>'+k+'</h2>');continue}
@@ -58,13 +58,16 @@ for(let [k,label,x,y,z] of controls){
 $('pause').onclick=()=>set('paused',!state.cfg.paused)
 for(let n of ['A','B']){
  let el=document.createElement('article');el.id='card'+n
- el.innerHTML='<h2>Explorer '+n+'</h2><img alt="Waiting for view"><p></p><small>DEIT / IMAGE GUESSES</small><p></p><div class="row"><img class="sample" alt="Measured view" style="display:none;width:76px;margin:4px 0"><small>QWEN / IMAGE MINUS CLEAN</small></div><p></p><small>SLOW FRAME</small><p></p><p></p><form><input placeholder="Ask in talk mode" maxlength="300" required><button>Ask</button></form><div class="row buttons"><button>Paint once</button><button>Clear memory</button><button>Home</button><button>Hold</button></div>'
+ el.innerHTML='<h2>Explorer '+n+'</h2><img alt="Waiting for view"><p></p><small>DEIT / IMAGE GUESSES</small><p></p><div class="row"><img class="sample" alt="Measured view" style="display:none;width:76px;margin:4px 0"><small>QWEN / IMAGE MINUS CLEAN</small></div><p></p><small>SLOW FRAME</small><p></p><p></p><form><input placeholder="Ask in talk mode" maxlength="300" required><button>Ask</button></form><div class="row buttons"><button>Paint once</button><button>Clear memory</button><button>Home</button><button>Hold</button></div><div class="row skills" style="margin-top:10px"><button>Find</button><button>Call</button><button>Share</button><button>Stop search</button></div><div class="sense" style="margin:12px 0"></div><details><summary>Notebook</summary><div class="notes" style="white-space:pre-wrap;overflow-wrap:anywhere"></div></details>'
  let input=el.querySelector('input')
  el.querySelector('form').onsubmit=async e=>{e.preventDefault();if(await send({agent:n,action:'ask',text:input.value}))input.value=''}
  el.querySelector('.buttons').children[0].onclick=()=>send({agent:n,action:'paint'})
  el.querySelector('.buttons').children[1].onclick=()=>send({agent:n,action:'clear'})
  el.querySelector('.buttons').children[2].onclick=()=>send({agent:n,action:'home'})
  el.querySelector('.buttons').children[3].onclick=()=>set('hold'+n,!state.cfg['hold'+n])
+ for(let [i,action] of ['find','call','tell','stop'].entries()){
+  el.querySelector('.skills').children[i].onclick=()=>send({agent:n,action})
+ }
  $('cards').append(el)
 }
 function render(s){
@@ -77,7 +80,7 @@ function render(s){
  put('budget',s.seconds+'s left · '+s.painted+'/'+c.limit+' paintings · '+s.remaining+'s cooldown')
  put('status',(c.paused?'Paused · ':'')+s.status+' · step '+s.step)
  put('modeTitle',{eye:'Vision only',silent:'Silent Qwen',talk:'Conversation enabled'}[c.mode])
- put('details',{eye:'DeiT explores by visual fatigue. Qwen and painting are idle.',silent:'A fixed carrier measures the image effect. No text generation or speech votes.',talk:'Ask directly, or enable occasional messages. Partner hearing range is 8 units.'}[c.mode]+' Changing world, loop, link or gains resets both memories. Auto paint uses a timer.')
+ put('details',{eye:'DeiT explores by visual fatigue. Qwen and painting are idle.',silent:'A fixed carrier measures the image effect. No text generation or speech votes.',talk:'Enable B and Talk to peer to use Find. Calls reach 16 units, speech reaches 8. Share image labels adds classifier words to chat prompts.'}[c.mode]+' Changing world, loop, link or gains resets both memories. Auto paint uses a timer.')
  put('events',s.events.join('\n\n'))
  let g=$('map').getContext('2d'); g.clearRect(0,0,440,320)
  let points=[...(s.objects||[]),...Object.values(s.agents).flatMap(a=>a.trail)]
@@ -94,7 +97,10 @@ function render(s){
  buttons[1].disabled=c.paused||c.mode==='eye'||c.paint==='off'||s.remaining>0||s.painted>=c.limit||c.bridge==='off'
  buttons[2].disabled=buttons[3].disabled=c.paused
  buttons[4].textContent=c['hold'+n]?'Release':'Hold'
+ for(let button of el.querySelector('.skills').children)button.disabled=c.paused||!c.peer||!c.two||c.mode!=='talk'
  if(!m)continue
+ el.querySelector('.sense').textContent='Task · '+m.task+(m.visible===null?'':m.visible?' · partner visible':' · partner out of sight')+(m.heard?' · heard '+m.heard+' at last call':'')
+ el.querySelector('.notes').textContent=m.notes||'Empty'
  el.querySelector('img').src='data:image/jpeg;base64,'+m.image
  let shot=el.querySelector('.sample')
  shot.style.display=m.sample?'block':'none'

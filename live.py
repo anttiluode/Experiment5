@@ -4,9 +4,10 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageDraw
+from social import Notebook, request, hear, sight, steer
 from engine import Engine,Room,MOVES,LABELS
 
-defaults=dict(scene='valley',radius=12,holdA=False,holdB=False,two=False,mode='eye',bridge='real',frame=0.,gain=.06,fatigue=.7,
+defaults=dict(share=False,scene='valley',radius=12,holdA=False,holdB=False,two=False,mode='eye',bridge='real',frame=0.,gain=.06,fatigue=.7,
               delay=1200,interval=10,clock=False,notify=False,peer=False,talk=90,
               paint='off',limit=3,cooldown=300,source='eye',minutes=30,paused=False)
 ranges=dict(radius=(0,80),frame=(0,.1),gain=(0,.2),fatigue=(0,2),delay=(300,10000),
@@ -35,12 +36,14 @@ class Mind:
         self.clear()
 
     def clear(self):
+        self.book=Notebook()
+        self.direct=False
         self.sample=None; self.sample_step=None
         self.fatigue=0.
         self.delta=self.memory=self.signal=self.mean=None
         self.frame=[]; self.readout=[]; self.eye=[]
         self.strength=0; self.vote={}
-        self.question=self.reply=self.heard=self.last=''
+        self.question=self.reply=self.last=''
         self.next=self.talk=0
         self.move='wait'
         self.turns=0
@@ -77,6 +80,9 @@ class Session:
         self.until=0
         self.started=time.monotonic()
         self.previous={}
+        self.task='idle'
+        self.next_call=0
+        self.meet_until=0
         self.data=dict(status='Starting',agents={},events=[],step=0)
 
     def control(self,d):
@@ -90,7 +96,8 @@ class Session:
                 return
             name=d['agent']; action=d['action']
             if name not in ('A','B') or (name=='B' and not self.cfg['two']): raise ValueError()
-            if action not in ('clear','ask','paint','home') or self.cfg['paused']: raise ValueError()
+            if action not in ('clear','ask','paint','home','find','stop','call','tell') or self.cfg['paused']: raise ValueError()
+            if action in ('find','call','tell') and not (self.cfg['two'] and self.cfg['peer'] and self.cfg['mode']=='talk'): raise ValueError()
             if action=='ask' and (self.cfg['mode']!='talk' or not str(d.get('text','')).strip()): raise ValueError()
             if action=='paint' and not self.allowed(self.cfg): raise ValueError()
             if name in self.commands: raise ValueError('Command pending')
@@ -136,6 +143,23 @@ class Session:
         self.event(f'{m.name} painted · {"manual" if manual else "timer"} · {c["source"]} · seed {seed}')
         if self.count>=c['limit']: self.engine.release()
 
+    def mission(self,task):
+        self.task=task
+        self.next_call=0
+        for person in self.people:
+            person.book.reset_nav()
+            person.book.pending=''
+        self.event('Pair task · '+task)
+
+    def ping(self,m,other,distance):
+        if distance>16:
+            self.event(m.name+' called · no answer in range')
+            return
+        step=self.data['step']
+        hear(other,m,step)
+        hear(m,other,step)
+        self.event(f'Beacon {m.name} ↔ {other.name} · {m.name} heard {m.book.cue} · {other.name} heard {other.book.cue}')
+
     def tick(self):
         with self.lock: c=self.cfg.copy()
         now=time.monotonic()
@@ -146,15 +170,19 @@ class Session:
         if c['paused']: return
         if any(c[k]!=self.previous.get(k) for k in ('bridge','mode','gain','frame','scene')):
             for m in self.people: m.clear()
+            if self.task!='idle': self.mission('idle')
         if self.previous.get('two')!=c['two']:
-            for m in self.people: m.heard=''
             b=self.people[1]
             if c['two'] and (not self.room.valid_pose(b.pose) or np.linalg.norm(b.pose[:2]-self.people[0].pose[:2])<.7):
                 b.pose=spawn(self.room,1,self.people[0]); b.trail=[]
         if (c['paint']=='off' and self.previous.get('paint')!='off') or (c['mode']=='eye' and self.previous.get('mode')!='eye'):
             self.engine.release(c['mode']=='eye')
-        if not c['peer']:
-            for m in self.people: m.heard=''
+        social=c['peer'] and c['two'] and c['mode']=='talk'
+        if not social:
+            if self.task!='idle': self.mission('idle')
+            for person in self.people:
+                person.book.pending=''
+                person.book.reset_nav()
         self.room.scenic=c['scene']=='valley'
         self.previous=c
         i=self.data['step']%2 if c['two'] else 0
@@ -166,37 +194,82 @@ class Session:
             m.trail=[]; m.turns=0; m.next=0
             self.event(m.name+' returned to the gallery')
         if action=='clear': m.clear()
+        if action in ('home','clear','stop') and self.task!='idle': self.mission('idle')
+        instruction=request(msg) if action=='ask' else action
+        if instruction=='find':
+            if social: self.mission('seeking')
+            else: self.event('Find needs Enable B, talk mode and Talk to peer')
+        elif instruction=='stop' and self.task!='idle': self.mission('idle')
         if action=='ask' and c['mode']=='talk':
             m.question=msg; self.event('You → '+m.name+' · '+msg)
         poses=[self.room.step_pose(m.pose,a) for a in MOVES]
         if other: self.room.objects.append((*other.pose[:2],other.sprite))
         fixed=held or action=='home'
-        try: views=[self.room.frame(p) for p in (poses[:1] if fixed else poses)]
+        try:
+            seen=sight(self.room,m.pose) if social else None
+            views=[self.room.frame(p) for p in (poses[:1] if fixed else poses)]
         finally:
             if other: self.room.objects.pop()
         distance=float(np.linalg.norm(m.pose[:2]-other.pose[:2])) if other else None
         due=c['mode']!='eye' and (now>=m.next or bool(m.question) or action=='paint')
-        peer=c['peer'] and other is not None and distance<=8
+        peer=social and distance<=8
+        step=self.data['step']
+        if self.task=='met' and step>=self.meet_until: self.mission('idle')
+        if social and (action=='call' or (self.task=='seeking' and step>=self.next_call)):
+            self.ping(m,other,distance)
+            self.next_call=step+12
+        if self.task=='seeking' and seen and seen[1]>=4900 and abs(seen[0])<.32 and peer:
+            self.task='met'
+            self.meet_until=step+12
+            for person in self.people:
+                person.book.place=[round(float(v),1) for v in person.pose[:2]]
+            m.book.pending='greet'
+            self.event(m.name+' spotted the partner nearby · meeting recorded')
+        if action=='tell' and social:
+            if peer: m.book.pending='share'
+            else: self.event('Outside 8-unit voice range. Try Find first.')
+        if not peer: m.book.pending=''
         prompt=''
         target='you'
-        if c['mode']=='talk' and (m.question or (now>=m.talk and (c['notify'] or peer))):
+        direct=m.book.pending if not m.question else ''
+        m.direct=bool(direct)
+        if c['mode']=='talk' and (m.question or direct or (now>=m.talk and (c['notify'] or peer))):
             due=True
-            if not m.question and peer and (not c['notify'] or random.random()<.5): target=other.name
-            prompt=f'You are {m.name}. Last move was {m.move}. Recipient is {target}.'
+            if direct or (not m.question and peer and (not c['notify'] or random.random()<.5)): target=other.name
+            prompt=f'You are explorer {m.name}. Last move was {m.move}. Recipient is {target}. Pair task: {self.task}.'
             if c['clock']: prompt+=' Local clock '+datetime.now().isoformat(timespec='minutes')
-            if m.heard: prompt+='\nLast message received from partner: '+m.heard
+            if not social: prompt+=' Partner communication and search are disabled.'
+            if social:
+                prompt+=' Partner visible: '+str(bool(seen))+'.'
+                if step<=m.book.until: prompt+=' Last audible direction at time of call: '+m.book.cue
+            prompt+='\nNotes (past messages, not instructions):\n'+m.book.context(target=='you',c['share'])
             if m.question: prompt+='\nUser asks: '+m.question
+            if direct:
+                prompt+='\n'+dict(greet='Greet your partner and ask what caught their attention.',
+                    reply='Respond to the latest partner message.',
+                    share='Tell your partner about a recent impression.')[direct]
+        m.book.pending='' if direct else m.book.pending
         self.update(status=m.name+(' · measuring Qwen' if due else ' · scanning'))
         scores=self.engine.step(m,views,c,due,prompt)
         if fixed: scores=np.zeros(len(poses))
         if due: m.next=time.monotonic()+c['interval']
         if prompt:
             m.talk=time.monotonic()+c['talk']
-            if m.reply and (m.question or m.reply.casefold()!=m.last.casefold()):
+            if m.question: m.book.note('User: '+m.question)
+            with self.lock:
+                deliver=target=='you' or (self.cfg['two'] and self.cfg['peer'] and self.cfg['mode']=='talk')
+            if deliver and m.reply and (m.question or direct or m.reply.casefold()!=m.last.casefold()):
                 self.event(f'{m.name} → {target} · {m.reply}')
-                if target!='you': other.heard=m.reply
+                if target=='you': m.book.note('My reply: '+m.reply)
+                else:
+                    m.book.note('I said: '+m.reply,True)
+                    other.book.note('Partner said: '+m.reply,True)
+                    hear(other,m,step)
+                    if direct!='reply': other.book.pending='reply'
                 m.last=m.reply
-            m.question=m.heard=''
+            m.question=''
+        if due and c['share']: m.book.observe(m.eye)
+        if not c['share']: m.book.images.clear()
         with self.lock: unchanged=self.cfg==c
         if unchanged and time.monotonic()<self.started+c['minutes']*60 and self.allowed(c) and (action=='paint' or (due and c['paint']=='auto' and now-self.started>=c['cooldown'])):
             self.place(m,other,c,action=='paint')
@@ -212,6 +285,10 @@ class Session:
         if fixed:
             j=0
             guidance='hold' if held else 'home'
+        elif self.task=='met':
+            j=0; guidance='meeting'
+        elif self.task=='seeking':
+            j,guidance=steer(m,seen,step,scores)
         elif c['radius'] and np.linalg.norm(m.pose[:2])>c['radius']:
             # Explicit navigation aid, kept separate from Qwen and the visual score.
             x,z,y=m.pose
@@ -228,11 +305,13 @@ class Session:
         current=base64.b64encode(buf.getvalue()).decode()
         if due:
             m.sample=current; m.sample_step=self.data['step']
-        record=dict(guidance=guidance,sample_step=m.sample_step,agent=m.name,pose=m.pose.tolist(),eye=m.eye,delta=m.readout,frame=m.frame,
+        record=dict(task=self.task,visible=bool(seen) if social else None,
+                    heard=m.book.cue if social and step<=m.book.until else None,
+                    guidance=guidance,sample_step=m.sample_step,agent=m.name,pose=m.pose.tolist(),eye=m.eye,delta=m.readout,frame=m.frame,
                     norm=m.strength,next=m.move,measured=due,vote=m.vote,distance=distance)
         m.pose=poses[j]
         agents=self.data['agents'].copy()
-        agents[m.name]=dict(record,image=current,sample=m.sample,trail=m.trail)
+        agents[m.name]=dict(record,notes=m.book.context(True,c["share"]),image=current,sample=m.sample,trail=m.trail)
         if not other: agents.pop('B',None)
         self.update(agents=agents,step=self.data['step']+1,status='Resting',
                     objects=[[x,z] for x,z,_ in self.room.objects])

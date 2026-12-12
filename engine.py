@@ -183,6 +183,8 @@ class Engine:
         m.readout,m.frame = labels(m.delta),labels(m.memory)
         m.reply = ''
         m.vote = {}
+        if prompt and cfg['share']:
+            prompt+='\nCurrent classifier guess (uncertain): '+m.eye[0]
         if prompt:
             self.speak(m,prompt,visual+feedback)
 
@@ -194,7 +196,7 @@ class Engine:
                 tokenize=True,add_generation_prompt=True,enable_thinking=False,
                 return_tensors='pt').to(self.device)
         with injected(resid_module(b.model,b.l_steer),push):
-            if not m.question:
+            if not m.question and not m.direct:
                 ids=tokens(prompt+'\nChoose A to remain quiet or B to send one useful message. Answer one letter.')
                 options=[b.tok.encode(x,add_special_tokens=False)[-1] for x in ('A','B')]
                 p=float(b.model(input_ids=ids,use_cache=False).logits[0,-1,options].float().softmax(0)[1])
