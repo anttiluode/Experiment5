@@ -17,6 +17,14 @@ choices=dict(scene=['valley','plain'],mode=['eye','silent','talk'],bridge=['real
              paint=['off','manual','auto','autonomous'],source=['eye','frame'])
 
 
+def startup(light=False):
+    cfg=defaults.copy()
+    if not light:
+        cfg.update(two=True,mode='talk',executive=True,period=20,frame=.02,
+                   clock=True,notify=True,peer=True,talk=20,paint='autonomous',source='frame')
+    return cfg
+
+
 def checked(key,value):
     if key in ranges:
         lo,hi=ranges[key]
@@ -43,6 +51,8 @@ class Mind:
         self.sample=None; self.sample_step=None
         self.fatigue=0.
         self.delta=self.memory=self.signal=self.mean=None
+        self.passive=None; self.passive_words=[]; self.bridge_info={}
+        self.feedback_ratio=0.; self.recalled=None
         self.frame=[]; self.readout=[]; self.eye=[]
         self.strength=0; self.vote={}
         self.question=self.reply=self.last=''
@@ -119,7 +129,7 @@ class Session:
 
     def state(self):
         with self.lock:
-            return dict(self.data,build='5.2',busy_seconds=int(time.monotonic()-self.since),
+            return dict(self.data,build='5.3',busy_seconds=int(time.monotonic()-self.since),
                         inbox={n:len(q) for n,q in self.questions.items()},cfg=self.cfg.copy(),painted=self.count,
                         remaining=max(0,math.ceil(self.until-time.monotonic())),
                         seconds=max(0,int(self.started+self.cfg['minutes']*60-time.monotonic())))
@@ -333,6 +343,7 @@ class Session:
                     elif pick=='recall':
                         vector,labels,origin=policy.saved.pop()
                         policy.saved.insert(0,(vector,labels,origin))
+                        m.recalled=origin
                         m.memory=vector.clone(); m.frame=list(labels)
                         m.active=m.memory
                         m.next=time.monotonic()+c["interval"]
@@ -352,6 +363,9 @@ class Session:
             if m.question: m.book.note('User: '+m.question)
             with self.lock:
                 deliver=target=='you' or (self.cfg['two'] and self.cfg['peer'] and self.cfg['mode']=='talk')
+            if deliver and m.reply and not m.question and m.book.echo(m.reply):
+                self.event(m.name+' · repeated message suppressed')
+                deliver=False
             if deliver and m.reply and (m.question or direct or m.reply.casefold()!=m.last.casefold()):
                 self.event(f'{m.name} → {target} · {m.reply}')
                 if target=='you': m.book.note('My reply: '+m.reply)
@@ -410,7 +424,9 @@ class Session:
         current=base64.b64encode(buf.getvalue()).decode()
         if due:
             m.sample=current; m.sample_step=self.data['step']
-        record=dict(decision=policy.report if pick else None,task=self.task,visible=bool(seen) if social else None,
+        record=dict(bridge_info=m.bridge_info,passive=m.passive_words,
+                    feedback_ratio=m.feedback_ratio,last_recall=m.recalled,
+                    decision=policy.report if pick else None,task=self.task,visible=bool(seen) if social else None,
                     heard=m.book.cue if social and step<=m.book.until else None,
                     guidance=guidance,sample_step=m.sample_step,agent=m.name,pose=m.pose.tolist(),eye=m.eye,delta=m.readout,frame=m.frame,
                     norm=m.strength,next=m.move,measured=due,vote=m.vote,distance=distance)
@@ -461,6 +477,7 @@ def serve(session,port):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser()
+    p.add_argument('--light',action='store_true',help='Start with one explorer, eye only, painting off')
     p.add_argument('--world',type=Path,default=Path('world5'))
     p.add_argument('--photos',type=Path,default=Path('photos'))
     p.add_argument('--port',type=int,default=7862)
@@ -468,4 +485,6 @@ if __name__=='__main__':
     if a.photos==Path('photos') and not a.photos.exists() and Path('../Experiment4/photos').is_dir():
         a.photos=Path('../Experiment4/photos')
         print('Reading photos from',a.photos)
-    serve(Session(load_world(a.world,a.photos),a.world,Engine()),a.port)
+    session=Session(load_world(a.world,a.photos),a.world,Engine())
+    session.cfg=startup(a.light)
+    serve(session,a.port)

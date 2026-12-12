@@ -1,6 +1,6 @@
 # Experiment 5 · Field notes
 
-Can a picture influence an explorer's next move without a conversation about the picture? Try one explorer first, then bring in a second from the same page. This is a local research sandbox. Each explorer has separate state and shares a single frozen model with the other.
+Can a picture influence an explorer's next move without a conversation about the picture? The default session starts two explorers. Use --light to begin with one. This is a local research sandbox. Each explorer has separate state and shares a single frozen model with the other.
 
 ## Run on Windows
 
@@ -12,6 +12,8 @@ cd Experiment5
 python3.13 -m pip install -r requirements.txt
 python3.13 live.py
 ```
+
+The standard launch enables both explorers, talk mode, Qwen action selection, real image link, image gain 0.06, frame gain 0.02, clock, peer and user messages, 20-second decisions and speech intervals, and autonomous frame painting. Image labels stay out of chat. The shared session cap is three paintings with 300 seconds between successes. For one explorer without Qwen or painting, run `python3.13 live.py --light`.
 
 Open [localhost on port 7862](http://127.0.0.1:7862). Provide at least four JPG, PNG or WebP files in photos/ or use `--photos PATH`. If photos/ is missing the app looks for ../Experiment4/photos. Generated pictures and logs go into world5/. Use `--world trial2` for a new world. The server listens on loopback only.
 
@@ -71,15 +73,15 @@ Select **talk**, check **Enable B** and **Talk to peer**, and release both bodie
 
 ## Reading the status bar
 
-Version 5.2 shows the step, worker task, elapsed seconds and pending questions. One worker serves both explorers. Loading SDXL or rendering can temporarily stop both views. A failed render disables painting and reports the error in Events. Other worker errors may pause the session.
+Version 5.3 shows the step, worker task, elapsed seconds and pending questions. One worker serves both explorers. Loading SDXL or rendering can temporarily stop both views. A failed render disables painting and reports the error in Events. Other worker errors may pause the session.
 
 Each explorer can have four pending questions. Accepted questions survive settings changes and pause. An inactive explorer waits until enabled in talk mode. Failed model calls leave questions queued for retry on resume. This queue and the notebooks are in RAM and do not survive restarting Python. Use Clear memory to reset the notebook, after any queued questions are answered.
 
 ## Resource limits
 
-- Start with one explorer, 1200 ms rest after each step, 10 seconds between regular Qwen measurements per explorer and 90 seconds between proactive votes. Ask, painting requests and speech votes can trigger extra measurements. Generation uses a fresh per-call KV cache and at most 36 new tokens.
+- Both presets use 1200 ms rest after each step and 10 seconds between regular Qwen measurements per explorer. Ask, painting requests and speech votes can trigger extra measurements. Generation uses a fresh per-call KV cache and at most 36 new tokens.
 - The session pauses after 30 minutes. Resume restarts the time window and retains the paint count. Closing the tab alone does not stop the server. Pause and setting changes take effect between jobs. Stop with Ctrl+C.
-- Painting defaults to off. Manual permits Paint once. Timer (internally auto) adds a timer, with the first automatic attempt after a cooldown from session start. It is an engineered schedule. Manual, timer and autonomous routes share a 300-second cooldown and three successful paintings per process by default. Zero cap disables painting. There is a persistent limit of 100 additional canvases. Pictures require free space ahead. Old pictures stay in place.
+- Painting starts on autonomous with the standard preset and off with --light. Manual permits Paint once. Timer (internally auto) adds a timer, with the first automatic attempt after a cooldown from session start. It is an engineered schedule. Manual, timer and autonomous routes share a 300-second cooldown and three successful paintings per process by default. Zero cap disables painting. There is a persistent limit of 100 additional canvases. Pictures require free space ahead. Old pictures stay in place.
 - Qwen moves to CPU for painting. SDXL uses model CPU offload on CUDA. Switching painting off releases the pipeline on the next active step. Eye mode parks Qwen weights on CPU. Pause retains allocated memory. Python worker errors pause the session. These measures cannot prevent a driver crash, overheating or an OS shutdown.
 - steps.jsonl rotates at about 8 MB and keeps one previous segment. paint.jsonl records settings and seed. Chat events are held in memory. Restart restores the paintings, not agent memories or limits.
 
@@ -92,6 +94,14 @@ Three parallel copies of the same short carrier run for **one explorer** at a ti
 The slow frame averages the third state minus clean with update rate 0.15. Frame gain starts at zero. Try 0.02 to feed the stored direction back on the next measurement. Movement scores projected candidate views against the last combined difference with fatigue, a small forward preference, a repeated-turn penalty and collision checks. There is no learned motor policy. The frame is an external feedback mechanism inspired by LilBuddy. It does not reproduce LilBuddy's full forecast controller or establish biological ephaptic coupling.
 
 Painting uses the current weighted eye direction or the slow frame, through Experiment4's five SDXL conditioning maps. The prompt stays fixed at “a photo of a thing”. The shuffled control acts upstream on the visual dictionary. There is no paired SDXL control in this version.
+
+## Reading the frame comparison
+
+The measured bridge lists the three highest weights after restricting DeiT to matched classes and applying softmax at temperature 2. These are mixture weights, not classifier confidence. A multi-word top class may be excluded unless an eligible synonym is present. The display marks missing classes. Diagnostic names stay out of prompts with label sharing off.
+
+The passive average accumulates the same image-only differences with the same 0.15 update rate. It gets neither recurrent feedback nor recall. Feedback change measures the norm of the difference between the combined and image-only branches divided by the image-only norm. It measures the current intervention, not semantic accuracy. With feedback gain zero and no recalls, the averages should agree up to numerical noise. They share the actual path and do not simulate what another body would have done.
+
+For a fixed-view comparison, use Hold and disable Qwen chooses to prevent recalls. Inspect the thumbnail and compare image-only, passive and slow readouts over multiple measurements. Long near-duplicate automatic messages are filtered before entering either notebook. User-initiated answers remain available.
 
 ## First comparison
 

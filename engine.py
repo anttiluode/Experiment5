@@ -134,6 +134,16 @@ class Engine:
         self.shuffle = t.randperm(len(pairs),generator=t.Generator().manual_seed(42)).to(self.device)
         self.brain = b
 
+    def bridge_info(self,logits,evidence,mode,gain):
+        """Show the exact class subset and destination names for the measured view."""
+        if mode=='off' or not gain: return {}
+        top=int(logits.argmax())
+        indices=evidence.topk(min(3,len(self.words))).indices.tolist()
+        return dict(label=self.eye.config.id2label[top].split(',')[0],
+                    available=top in self.ids,
+                    weights=[[self.words[k], self.words[int(self.shuffle[k])] if mode=='shuffled' else self.words[k],
+                              round(float(evidence[k]),5)] for k in indices])
+
     def step(self, m, views, cfg, reason, prompt):
         t = self.t
         if cfg["mode"]!="eye": self.load()
@@ -150,6 +160,7 @@ class Engine:
                 rows = self.rows[self.shuffle] if cfg['bridge']=='shuffled' else self.rows
                 goals = norm(evidence@rows)
                 if reason:
+                    m.bridge_info=self.bridge_info(logits[0],evidence[0],cfg['bridge'],cfg['gain'])
                     self.measure(m,goals[0],cfg,prompt)
                 if m.delta is not None and cfg['bridge']!='off':
                     scores += goals@norm(m.active,dim=0)
@@ -174,6 +185,9 @@ class Engine:
         m.delta = states[1]-states[0]
         m.active = active = states[2]-states[0]
         m.strength = round(float(m.delta.norm()),4)
+        # Passive twin sees the same sequence, without feedback or memory recalls.
+        m.passive = m.delta if m.passive is None else .85*m.passive+.15*m.delta
+        m.feedback_ratio = round(float((active-m.delta).norm()/m.delta.norm().clamp_min(1e-6)),4)
         m.memory = active if m.memory is None else .85*m.memory+.15*active
         def labels(v):
             if float(v.norm())<1e-6: return []
@@ -181,6 +195,7 @@ class Engine:
             scores=(r.V@unit(v).to(r.V)).float()/r.sd.clamp_min(r.sd.median())
             return [r.words[i] for i in scores.topk(6).indices.tolist()]
         m.readout,m.frame = labels(m.delta),labels(m.memory)
+        m.passive_words=labels(m.passive)
         m.reply = ''
         m.vote = {}
         m.vote_push=visual+feedback

@@ -65,7 +65,7 @@ for(let [k,label,x,y,z] of controls){
 $('pause').onclick=()=>set('paused',!state.cfg.paused)
 for(let n of ['A','B']){
  let el=document.createElement('article');el.id='card'+n
- el.innerHTML='<h2>Explorer '+n+'</h2><img alt="Waiting for view"><p></p><small>DEIT / IMAGE GUESSES</small><p></p><div class="row"><img class="sample" alt="Measured view" style="display:none;width:76px;margin:4px 0"><small>QWEN / IMAGE MINUS CLEAN</small></div><p></p><small>SLOW FRAME</small><p></p><p></p><form><input placeholder="Ask in talk mode" maxlength="300" required><button>Ask</button></form><div class="row buttons"><button>Paint once</button><button>Clear memory</button><button>Home</button><button>Hold</button></div><div class="row skills" style="margin-top:10px"><button>Find</button><button>Call</button><button>Share</button><button>Stop search</button></div><div class="sense" style="margin:12px 0"></div><div class="ballot"></div><details><summary>Notebook</summary><div class="notes" style="white-space:pre-wrap;overflow-wrap:anywhere"></div></details>'
+ el.innerHTML='<h2>Explorer '+n+'</h2><img alt="Waiting for view"><p></p><small>DEIT / IMAGE GUESSES</small><p></p><div class="row"><img class="sample" alt="Measured view" style="display:none;width:76px;margin:4px 0"><small>QWEN / IMAGE MINUS CLEAN</small></div><p></p><div class="probe" style="color:#aecac4;margin-bottom:12px"></div><small>SLOW FRAME</small><p></p><p></p><form><input placeholder="Ask in talk mode" maxlength="300" required><button>Ask</button></form><div class="row buttons"><button>Paint once</button><button>Clear memory</button><button>Home</button><button>Hold</button></div><div class="row skills" style="margin-top:10px"><button>Find</button><button>Call</button><button>Share</button><button>Stop search</button></div><div class="sense" style="margin:12px 0"></div><div class="ballot"></div><details><summary>Notebook</summary><div class="notes" style="white-space:pre-wrap;overflow-wrap:anywhere"></div></details>'
  let input=el.querySelector('input')
  el.querySelector('form').onsubmit=async e=>{e.preventDefault();if(await send({agent:n,action:'ask',text:input.value}))input.value=''}
  el.querySelector('.buttons').children[0].onclick=()=>send({agent:n,action:'paint'})
@@ -135,6 +135,13 @@ function render(s){
  let shot=el.querySelector('.sample')
  shot.style.display=m.sample?'block':'none'
  if(m.sample){shot.src='data:image/jpeg;base64,'+m.sample;shot.title='Measured at step '+m.sample_step}
+ let info=m.bridge_info,probe=el.querySelector('.probe')
+ probe.style.whiteSpace='pre-line'
+ probe.textContent=''
+ if(c.mode!=='eye'&&m.sample){
+  let route=info?.weights?info.weights.map(([a,b,w])=>(a===b?a:a+' → '+b)+' '+(100*w).toFixed(1)+'%').join(' · '):'off'
+  probe.textContent='Measured bridge · '+route+(info?.available===false?'\nOutside bridge: '+info.label:'')+'\nPassive average · '+(m.passive.join(' · ')||'—')+'\nFeedback change · '+(100*m.feedback_ratio).toFixed(1)+'% of image Δ'+(m.last_recall!=null?' · recalled step '+m.last_recall:'')
+ }
  let fields=[m.guidance+' · next move '+m.next,m.eye.join(' · '),m.delta.join(' · ')||'—',m.frame.join(' · ')||'—',c.mode==='eye'?'':(m.measured?'Measured':'Last measurement')+' · step '+(m.sample_step??'—')+' · Δ norm '+m.norm+(m.vote.send!=null?' · send '+m.vote.send+' / lift '+m.vote.lift:'')]
  el.querySelectorAll('p').forEach((p,i)=>p.textContent=fields[i])
  g.strokeStyle=g.fillStyle=n==='A'?'skyblue':'orange';g.beginPath();for(let p of m.trail)g.lineTo(...xy(p));g.stroke()

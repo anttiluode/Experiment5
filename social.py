@@ -34,6 +34,19 @@ class Notebook:
         entries.append(line[:300])
         del entries[:-6]
 
+    def echo(self,text):
+        # Catch minor punctuation, spacing and spelling variants in automatic turns.
+        from difflib import SequenceMatcher
+        def compact(s):
+            return ''.join(ch for ch in s.casefold() if ch.isalnum())
+        candidate=compact(text)
+        for line in self.private+self.contact:
+            if not line.startswith(('My reply:','I said:','Partner said:')): continue
+            prior=compact(line.partition(':')[2])
+            if len(candidate)>=24 and SequenceMatcher(None,candidate,prior).ratio()>=.80:
+                return True
+        return False
+
     def observe(self,labels):
         if labels and (not self.images or self.images[-1]!=labels[0]):
             self.images=(self.images+[labels[0]])[-3:]
