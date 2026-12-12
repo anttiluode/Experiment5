@@ -1,0 +1,103 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field notes · Experiment 5</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px;max-width:1450px;background:#101718;color:#e5ebe8;font:15px/1.5 system-ui}
+header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}
+h1,h2,p{margin:0 0 10px}h1{font:36px Georgia}h2{font-size:17px}
+small,.tag{font:12px monospace;color:#85dbc2;letter-spacing:1px}main{display:grid;grid-template-columns:270px 1fr;gap:18px;margin-top:18px}
+section,article,aside{background:#1b2526;padding:18px;border:1px solid #344243;border-radius:12px;margin-bottom:14px}
+label{display:flex;align-items:center;justify-content:space-between;gap:5px;margin:10px 0;font-size:14px}
+button,input,select{background:#101718;color:inherit;border:1px solid #496160;border-radius:6px;padding:8px;min-width:0}
+button{cursor:pointer;background:#a0e5ce;color:#102321;font-weight:600}button:disabled{opacity:.42;cursor:default}
+input[type=number]{width:78px}input[type=checkbox]{accent-color:#85dbc2;width:18px;height:18px}
+hr{border:0;border-top:1px solid #344243;margin:20px 0}
+#cards,.bottom{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:14px}
+img{display:block;width:min(100%,340px);margin:14px auto;border-radius:6px}
+canvas{width:100%;background:#101718;border-radius:8px}form{display:flex;gap:6px;margin:12px 0}form input{flex:1}
+#events{white-space:pre-wrap;max-height:330px;overflow:auto;overflow-wrap:anywhere}
+#status{color:#c3d6d3;overflow-wrap:anywhere}#error{color:#ffc585}
+@media(max-width:740px){main{grid-template-columns:1fr}body{padding:10px}aside{display:grid;grid-template-columns:1fr 1fr;gap:10px}label{flex-wrap:wrap}hr{display:none}}
+</style>
+<header><div><small>EXPERIMENT 05 / LOCAL</small><h1>Field notes</h1></div><div class="row"><span id="budget"></span><button id="pause">Pause</button></div></header>
+<div id="status">Connecting…</div><div id="error"></div>
+<main><aside id="panel"></aside><div>
+<section><h2 id="modeTitle"></h2><div id="details"></div></section>
+<div id="cards"></div>
+<div class="bottom"><section><h2>Shared world</h2><canvas width="440" height="320" id="map"></canvas><p id="distance"></p></section>
+<section><h2>Messages & events</h2><div id="events"></div></section></div></div></main>
+<script>
+const $=id=>document.getElementById(id),put=(id,v)=>$(id).textContent=v
+let state,editing=false
+async function send(data){
+ try{
+ let r=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ if(!r.ok)throw Error('Control unavailable. Check mode, limits and cooldown.')
+ put('error','');return true
+ }catch(e){put('error',String(e));return false}
+}
+const set=(key,value)=>send({key,value})
+const controls=[
+ ['Explorers'],['two','Enable B'],['mode','Loop',['eye','silent','talk']],['bridge','Image link',['real','shuffled','off']],
+ ['gain','Image gain',0,.2,.01],['frame','Frame gain',0,.1,.01],['fatigue','Fatigue',0,2,.1],
+ ['Work limits'],['delay','Rest · ms',300,10000,100],['interval','Qwen · sec',2,180,1],['minutes','Pause · min',1,480,1],
+ ['Conversation'],['clock','Local clock'],['notify','Message me'],['peer','Talk to peer'],['talk','Vote · sec',30,1800,1],
+ ['Painting'],['paint','Permission',['off','manual','auto']],['source','Paint from',['eye','frame']],['limit','Session cap',0,50,1],['cooldown','Rest · sec',60,3600,1]]
+for(let [k,label,x,y,z] of controls){
+ if(!label){$('panel').insertAdjacentHTML('beforeend','<hr><h2>'+k+'</h2>');continue}
+ let el=document.createElement('label')
+ el.textContent=label
+ let field=document.createElement(Array.isArray(x)?'select':'input')
+ field.id=k
+ if(Array.isArray(x))for(let v of x)field.add(new Option(v,v))
+ else if(y)Object.assign(field,{type:'number',min:x,max:y,step:z})
+ else field.type='checkbox'
+ field.onchange=()=>{if(field.reportValidity())set(k,field.type==='checkbox'?field.checked:y?+field.value:field.value);field.blur()}
+ el.append(field);$('panel').append(el)
+}
+$('pause').onclick=()=>set('paused',!state.cfg.paused)
+for(let n of ['A','B']){
+ let el=document.createElement('article');el.id='card'+n
+ el.innerHTML='<h2>Explorer '+n+'</h2><img alt="Waiting for view"><p></p><small>DEIT / IMAGE GUESSES</small><p></p><small>QWEN / IMAGE MINUS CLEAN</small><p></p><small>SLOW FRAME</small><p></p><p></p><form><input placeholder="Ask in talk mode" maxlength="300" required><button>Ask</button></form><div class="row"><button>Paint once</button><button>Clear memory</button></div>'
+ let input=el.querySelector('input')
+ el.querySelector('form').onsubmit=async e=>{e.preventDefault();if(await send({agent:n,action:'ask',text:input.value}))input.value=''}
+ el.querySelector('.row').children[0].onclick=()=>send({agent:n,action:'paint'})
+ el.querySelector('.row').children[1].onclick=()=>send({agent:n,action:'clear'})
+ $('cards').append(el)
+}
+function render(s){
+ let c=s.cfg
+ for(let [k,v] of Object.entries(c)){
+ let e=$(k);if(!e||document.activeElement===e)continue
+ if(typeof v==='boolean')e.checked=v;else e.value=v
+ }
+ put('pause',c.paused?'Resume':'Pause')
+ put('budget',s.seconds+'s left · '+s.painted+'/'+c.limit+' paintings · '+s.remaining+'s cooldown')
+ put('status',(c.paused?'Paused · ':'')+s.status+' · step '+s.step)
+ put('modeTitle',{eye:'Vision only',silent:'Silent Qwen',talk:'Conversation enabled'}[c.mode])
+ put('details',{eye:'DeiT explores by visual fatigue. Qwen and painting are idle.',silent:'A fixed carrier measures the image effect. No text generation or speech votes.',talk:'Ask directly, or enable occasional messages. Partner hearing range is 8 units.'}[c.mode]+' Changing loop, link or gains resets both memories. Auto paint uses a timer.')
+ put('events',s.events.join('\n\n'))
+ let g=$('map').getContext('2d'); g.clearRect(0,0,440,320)
+ let points=[...(s.objects||[]),...Object.values(s.agents).flatMap(a=>a.trail)]
+ let scale=140/Math.max(5,...points.map(([x,z])=>Math.max(Math.abs(x),Math.abs(z))))
+ let xy=([x,z])=>[220+x*scale,160-z*scale]
+ g.fillStyle='#ddbd82';for(let p of s.objects||[]){let [x,y]=xy(p);g.fillRect(x-3,y-3,6,6)}
+ for(let n of ['A','B']){
+ let el=$('card'+n),m=s.agents[n]
+ el.hidden=n==='B'&&!c.two
+ if(el.hidden)continue
+ let buttons=el.querySelectorAll('button')
+ buttons[0].disabled=c.paused||c.mode!=='talk'
+ buttons[1].disabled=c.paused||c.mode==='eye'||c.paint==='off'||s.remaining>0||s.painted>=c.limit||c.bridge==='off'
+ buttons[2].disabled=c.paused
+ if(!m)continue
+ el.querySelector('img').src='data:image/jpeg;base64,'+m.image
+ let fields=['Next move · '+m.next,m.eye.join(' · '),m.delta.join(' · ')||'—',m.frame.join(' · ')||'—',c.mode==='eye'?'':(m.measured?'Measured':'Last measurement')+' · Δ norm '+m.norm+(m.vote.send!=null?' · send '+m.vote.send+' / lift '+m.vote.lift:'')]
+ el.querySelectorAll('p').forEach((p,i)=>p.textContent=fields[i])
+ g.strokeStyle=g.fillStyle=n==='A'?'skyblue':'orange';g.beginPath();for(let p of m.trail)g.lineTo(...xy(p));g.stroke()
+ let [x,y]=xy(m.pose);g.beginPath();g.arc(x,y,6,0,7);g.fill();g.fillText(n,x+8,y);g.beginPath();g.moveTo(x,y);g.lineTo(x+17*Math.sin(m.pose[2]),y-17*Math.cos(m.pose[2]));g.stroke()
+ }
+ let a=Object.values(s.agents)
+ put('distance',c.two&&a.length===2?'Displayed separation · '+Math.hypot(a[0].pose[0]-a[1].pose[0],a[0].pose[1]-a[1].pose[1]).toFixed(2):'')
+}
+async function refresh(){try{state=await(await fetch('/state')).json();render(state)}catch(e){put('status',String(e))}finally{setTimeout(refresh,1000)}}refresh()
+</script>
