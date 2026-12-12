@@ -17,6 +17,12 @@ canvas{width:100%;background:#101718;border-radius:8px}form{display:flex;gap:6px
 #events{white-space:pre-wrap;max-height:330px;overflow:auto;overflow-wrap:anywhere}
 #status{color:#c3d6d3;overflow-wrap:anywhere}#error{color:#ffc585}
 @media(max-width:740px){main{grid-template-columns:1fr}body{padding:10px}aside{display:grid;grid-template-columns:1fr 1fr;gap:10px}label{flex-wrap:wrap}hr{display:none}}
+.ballot{font-size:13px;font-variant-numeric:tabular-nums;margin:12px 0}
+.ballot table{width:100%;text-align:right;border-collapse:collapse}
+.ballot td:first-child{text-align:left}
+.ballot tr:first-child{color:#a7bfba}
+.ballot tr.winner{color:#a0e5ce;background:#273e39}
+.ballot td{padding:3px}
 </style>
 <header><div><small>EXPERIMENT 05 / LOCAL</small><h1>Field notes</h1></div><div class="row"><span id="budget"></span><button id="pause">Pause</button></div></header>
 <div id="status">Connecting…</div><div id="error"></div>
@@ -41,15 +47,16 @@ const controls=[
  ['Explorers'],['two','Enable B'],['mode','Loop',['eye','silent','talk']],['bridge','Image link',['real','shuffled','off']],
  ['gain','Image gain',0,.2,.01],['frame','Frame gain',0,.1,.01],['fatigue','Fatigue',0,2,.1],
  ['Work limits'],['delay','Rest · ms',300,10000,100],['interval','Qwen · sec',2,180,1],['minutes','Pause · min',1,480,1],
- ['Conversation'],['clock','Local clock'],['notify','Message me'],['peer','Talk to peer'],['share','Share image labels'],['talk','Vote · sec',30,1800,1],
- ['Painting'],['paint','Permission',['off','manual','auto']],['source','Paint from',['eye','frame']],['limit','Session cap',0,50,1],['cooldown','Rest · sec',60,3600,1]]
+ ['Executive'],['executive','Qwen chooses'],['period','Decision · sec',10,600,1],
+ ['Conversation'],['clock','Local clock'],['notify','Message me'],['peer','Talk to peer'],['share','Share image labels'],['talk','Speech · sec',10,1800,1],
+ ['Painting'],['paint','Permission',['off','manual','auto','autonomous']],['source','Paint from',['eye','frame']],['limit','Session cap',0,50,1],['cooldown','Rest · sec',60,3600,1]]
 for(let [k,label,x,y,z] of controls){
  if(!label){$('panel').insertAdjacentHTML('beforeend','<hr><h2>'+k+'</h2>');continue}
  let el=document.createElement('label')
  el.textContent=label
  let field=document.createElement(Array.isArray(x)?'select':'input')
  field.id=k
- if(Array.isArray(x))for(let v of x)field.add(new Option(v,v))
+ if(Array.isArray(x))for(let v of x)field.add(new Option(v==="auto"?"timer":v,v))
  else if(y)Object.assign(field,{type:'number',min:x,max:y,step:z})
  else field.type='checkbox'
  field.onchange=()=>{if(field.reportValidity())set(k,field.type==='checkbox'?field.checked:y?+field.value:field.value);field.blur()}
@@ -58,7 +65,7 @@ for(let [k,label,x,y,z] of controls){
 $('pause').onclick=()=>set('paused',!state.cfg.paused)
 for(let n of ['A','B']){
  let el=document.createElement('article');el.id='card'+n
- el.innerHTML='<h2>Explorer '+n+'</h2><img alt="Waiting for view"><p></p><small>DEIT / IMAGE GUESSES</small><p></p><div class="row"><img class="sample" alt="Measured view" style="display:none;width:76px;margin:4px 0"><small>QWEN / IMAGE MINUS CLEAN</small></div><p></p><small>SLOW FRAME</small><p></p><p></p><form><input placeholder="Ask in talk mode" maxlength="300" required><button>Ask</button></form><div class="row buttons"><button>Paint once</button><button>Clear memory</button><button>Home</button><button>Hold</button></div><div class="row skills" style="margin-top:10px"><button>Find</button><button>Call</button><button>Share</button><button>Stop search</button></div><div class="sense" style="margin:12px 0"></div><details><summary>Notebook</summary><div class="notes" style="white-space:pre-wrap;overflow-wrap:anywhere"></div></details>'
+ el.innerHTML='<h2>Explorer '+n+'</h2><img alt="Waiting for view"><p></p><small>DEIT / IMAGE GUESSES</small><p></p><div class="row"><img class="sample" alt="Measured view" style="display:none;width:76px;margin:4px 0"><small>QWEN / IMAGE MINUS CLEAN</small></div><p></p><small>SLOW FRAME</small><p></p><p></p><form><input placeholder="Ask in talk mode" maxlength="300" required><button>Ask</button></form><div class="row buttons"><button>Paint once</button><button>Clear memory</button><button>Home</button><button>Hold</button></div><div class="row skills" style="margin-top:10px"><button>Find</button><button>Call</button><button>Share</button><button>Stop search</button></div><div class="sense" style="margin:12px 0"></div><div class="ballot"></div><details><summary>Notebook</summary><div class="notes" style="white-space:pre-wrap;overflow-wrap:anywhere"></div></details>'
  let input=el.querySelector('input')
  el.querySelector('form').onsubmit=async e=>{e.preventDefault();if(await send({agent:n,action:'ask',text:input.value}))input.value=''}
  el.querySelector('.buttons').children[0].onclick=()=>send({agent:n,action:'paint'})
@@ -80,7 +87,11 @@ function render(s){
  put('budget',s.seconds+'s left · '+s.painted+'/'+c.limit+' paintings · '+s.remaining+'s cooldown')
  put('status',(c.paused?'Paused · ':'')+s.status+' · step '+s.step)
  put('modeTitle',{eye:'Vision only',silent:'Silent Qwen',talk:'Conversation enabled'}[c.mode])
- put('details',{eye:'DeiT explores by visual fatigue. Qwen and painting are idle.',silent:'A fixed carrier measures the image effect. No text generation or speech votes.',talk:'Enable B and Talk to peer to use Find. Calls reach 16 units, speech reaches 8. Share image labels adds classifier words to chat prompts.'}[c.mode]+' Changing world, loop, link or gains resets both memories. Auto paint uses a timer.')
+ put('details',{eye:'DeiT explores by visual fatigue. Qwen and painting are idle.',silent:'A fixed carrier measures the image effect. No text generation or speech votes.',talk:'Enable B and Talk to peer to use Find. Calls reach 16 units, speech reaches 8. Share image labels adds classifier words to chat prompts.'}[c.mode]+' Changing world, loop, link or gains resets both memories. Timer paints on schedule. Autonomous requires a vote.')
+ let active=c.executive&&c.mode==='talk'
+ if(c.executive&&!active)$('details').textContent+=' Switch to talk for action votes.'
+ if(active)$('details').textContent+=' Qwen chooses every '+c.period+'s when eligible. Speech has a separate cooldown.'
+ if(c.paint==='autonomous'&&!active)$('details').textContent+=' Autonomous paint needs talk and Qwen chooses.'
  put('events',s.events.join('\n\n'))
  let g=$('map').getContext('2d'); g.clearRect(0,0,440,320)
  let points=[...(s.objects||[]),...Object.values(s.agents).flatMap(a=>a.trail)]
@@ -102,6 +113,23 @@ function render(s){
  el.querySelector('.sense').textContent='Task · '+m.task+(m.visible===null?'':m.visible?' · partner visible':' · partner out of sight')+(m.heard?' · heard '+m.heard+' at last call':'')
  el.querySelector('.notes').textContent=m.notes||'Empty'
  el.querySelector('img').src='data:image/jpeg;base64,'+m.image
+ let board=el.querySelector('.ballot'),vote=m.executive
+ board.replaceChildren()
+ if(active){
+  board.textContent=vote?.choice?'Last vote · '+vote.choice+' · step '+vote.step+' · saved '+m.saved.length+'/3':'Waiting for a vote'
+  if(vote?.rows){
+   let table=document.createElement('table')
+   function row(values,win=false){
+    let r=table.insertRow()
+    if(win)r.className='winner'
+    for(let v of values)r.insertCell().textContent=v
+   }
+   const pct=v=>(v*100).toFixed(1)+'%'
+   row(['Action','Vote','Baseline','Fatigue','Score'])
+   for(let [k,v] of Object.entries(vote.rows))row([k,pct(v.p),pct(v.base),pct(v.fatigue),v.score.toFixed(2)],k===vote.choice)
+   board.append(table)
+  }
+ }
  let shot=el.querySelector('.sample')
  shot.style.display=m.sample?'block':'none'
  if(m.sample){shot.src='data:image/jpeg;base64,'+m.sample;shot.title='Measured at step '+m.sample_step}

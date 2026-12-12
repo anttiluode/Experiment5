@@ -183,10 +183,36 @@ class Engine:
         m.readout,m.frame = labels(m.delta),labels(m.memory)
         m.reply = ''
         m.vote = {}
+        m.vote_push=visual+feedback
         if prompt and cfg['share']:
             prompt+='\nCurrent classifier guess (uncertain): '+m.eye[0]
         if prompt:
             self.speak(m,prompt,visual+feedback)
+
+    def decide(self,m,options,context):
+        """Score single-token letters twice with opposite option order. No generation."""
+        from buddy.qwen import resid_module
+        from executive import ACTIONS
+        t,b=self.t,self.brain
+        letters='ABCDEFGH'[:len(options)]
+        indices=[b.tok.encode(x,add_special_tokens=False)[-1] for x in letters]
+        total=t.zeros(len(options),device=self.device)
+        with t.inference_mode(), injected(resid_module(b.model,b.l_steer),m.vote_push):
+            for reverse in (False,True):
+                order=options[::-1] if reverse else options
+                menu='\n'.join(f'{letter}. {ACTIONS[k]}' for letter,k in zip(letters,order))
+                text=context+'\nChoose your next action. Answer with one letter only.\n'+menu
+                ids=b.tok.apply_chat_template([dict(role='user',content=text)],tokenize=True,
+                    add_generation_prompt=True,enable_thinking=False,return_tensors='pt').to(self.device)
+                # Project only the final position to avoid a full prompt x vocabulary tensor.
+                h=b.model.model(input_ids=ids,use_cache=False).last_hidden_state[:,-1]
+                logits=b.model.get_output_embeddings()(h)[0,indices].float()
+                total+=logits.flip(0) if reverse else logits
+        return dict(zip(options,(total*.5).softmax(0).tolist()))
+
+    def say_selected(self,m,prompt):
+        with self.t.inference_mode():
+            self.speak(m,prompt,m.vote_push)
 
     def speak(self,m,prompt,push):
         from buddy.qwen import resid_module

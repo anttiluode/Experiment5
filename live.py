@@ -4,16 +4,17 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageDraw
+from executive import Executive
 from social import Notebook, request, hear, sight, steer
 from engine import Engine,Room,MOVES,LABELS
 
-defaults=dict(share=False,scene='valley',radius=12,holdA=False,holdB=False,two=False,mode='eye',bridge='real',frame=0.,gain=.06,fatigue=.7,
+defaults=dict(executive=False,period=30,share=False,scene='valley',radius=12,holdA=False,holdB=False,two=False,mode='eye',bridge='real',frame=0.,gain=.06,fatigue=.7,
               delay=1200,interval=10,clock=False,notify=False,peer=False,talk=90,
               paint='off',limit=3,cooldown=300,source='eye',minutes=30,paused=False)
-ranges=dict(radius=(0,80),frame=(0,.1),gain=(0,.2),fatigue=(0,2),delay=(300,10000),
-            interval=(2,180),talk=(30,1800),limit=(0,50),cooldown=(60,3600),minutes=(1,480))
+ranges=dict(period=(10,600),radius=(0,80),frame=(0,.1),gain=(0,.2),fatigue=(0,2),delay=(300,10000),
+            interval=(2,180),talk=(10,1800),limit=(0,50),cooldown=(60,3600),minutes=(1,480))
 choices=dict(scene=['valley','plain'],mode=['eye','silent','talk'],bridge=['real','shuffled','off'],
-             paint=['off','manual','auto'],source=['eye','frame'])
+             paint=['off','manual','auto','autonomous'],source=['eye','frame'])
 
 
 def checked(key,value):
@@ -36,6 +37,7 @@ class Mind:
         self.clear()
 
     def clear(self):
+        self.exec=Executive()
         self.book=Notebook()
         self.direct=False
         self.sample=None; self.sample_step=None
@@ -120,15 +122,22 @@ class Session:
     def event(self,text):
         self.update(events=([datetime.now().strftime('%H:%M:%S ')+text]+self.data['events'])[:30])
 
-    def place(self,m,other,c,manual):
+    def space(self,m,other):
         x,z,y=m.pose
         for distance in (2.,3.,4.,5.):
             X,Z=x+distance*math.sin(y),z+distance*math.cos(y)
             if other and math.hypot(X-other.pose[0],Z-other.pose[1])<1.2: continue
             if all(math.hypot(X-u,Z-v)>=1.7 for u,v,_ in self.room.objects): break
         else:
-            if manual: self.event('No free space ahead')
+            return None
+        return X,Z
+
+    def place(self,m,other,c,source):
+        spot=self.space(m,other)
+        if spot is None:
+            if source!='timer': self.event('No free space ahead')
             return
+        X,Z=spot
         seed=time.time_ns()%2147483647
         self.update(status='Painting for '+m.name+' · pause takes effect after this render')
         picture=self.engine.paint(m,c,seed)
@@ -136,11 +145,12 @@ class Session:
         picture.save(path)
         self.room.objects.append((X,Z,picture))
         with (self.folder/'paint.jsonl').open('a') as f:
-            f.write(json.dumps(dict(file=path.name,agent=m.name,manual=manual,seed=seed,
+            f.write(json.dumps(dict(file=path.name,agent=m.name,manual=source=='manual',trigger=source,seed=seed,
+                                    decision=m.exec.report if source=='vote' else None,
                                     eye=m.eye,frame=m.frame,settings=c,time=time.time()))+'\n')
         self.count+=1
         self.until=time.monotonic()+c['cooldown']
-        self.event(f'{m.name} painted · {"manual" if manual else "timer"} · {c["source"]} · seed {seed}')
+        self.event(f'{m.name} painted · {source} · {c["source"]} · seed {seed}')
         if self.count>=c['limit']: self.engine.release()
 
     def mission(self,task):
@@ -171,6 +181,12 @@ class Session:
         if any(c[k]!=self.previous.get(k) for k in ('bridge','mode','gain','frame','scene')):
             for m in self.people: m.clear()
             if self.task!='idle': self.mission('idle')
+        if c['period']!=self.previous.get('period'):
+            for person in self.people: person.exec.next=0
+        if c['talk']!=self.previous.get('talk'):
+            for person in self.people: person.talk=min(person.talk,now+c['talk'])
+        if c['executive']!=self.previous.get('executive'):
+            for person in self.people: person.exec=Executive()
         if self.previous.get('two')!=c['two']:
             b=self.people[1]
             if c['two'] and (not self.room.valid_pose(b.pose) or np.linalg.norm(b.pose[:2]-self.people[0].pose[:2])<.7):
@@ -202,9 +218,13 @@ class Session:
         elif instruction=='stop' and self.task!='idle': self.mission('idle')
         if action=='ask' and c['mode']=='talk':
             m.question=msg; self.event('You → '+m.name+' · '+msg)
+        policy=m.exec
+        enabled=c['executive'] and c['mode']=='talk'
+        if action or m.book.pending or self.task!='idle': policy.turns=0
+        resting=enabled and policy.intent=='rest' and policy.turns>0
         poses=[self.room.step_pose(m.pose,a) for a in MOVES]
         if other: self.room.objects.append((*other.pose[:2],other.sprite))
-        fixed=held or action=='home'
+        fixed=held or action=='home' or resting
         try:
             seen=sight(self.room,m.pose) if social else None
             views=[self.room.frame(p) for p in (poses[:1] if fixed else poses)]
@@ -229,11 +249,15 @@ class Session:
             if peer: m.book.pending='share'
             else: self.event('Outside 8-unit voice range. Try Find first.')
         if not peer: m.book.pending=''
+        voting=(enabled and not action and not m.book.pending and self.task=='idle'
+                and not policy.turns and now>=policy.next)
+        if resting: due=False
+        if voting: due=True
         prompt=''
         target='you'
         direct=m.book.pending if not m.question else ''
         m.direct=bool(direct)
-        if c['mode']=='talk' and (m.question or direct or (now>=m.talk and (c['notify'] or peer))):
+        if c['mode']=='talk' and (m.question or direct or (not enabled and now>=m.talk and (c['notify'] or peer))):
             due=True
             if direct or (not m.question and peer and (not c['notify'] or random.random()<.5)): target=other.name
             prompt=f'You are explorer {m.name}. Last move was {m.move}. Recipient is {target}. Pair task: {self.task}.'
@@ -251,8 +275,47 @@ class Session:
         m.book.pending='' if direct else m.book.pending
         self.update(status=m.name+(' · measuring Qwen' if due else ' · scanning'))
         scores=self.engine.step(m,views,c,due,prompt)
+        pick=''
+        if voting:
+            signal=m.strength>1e-6 and c['bridge']!='off'
+            can_paint=(signal and c['paint']=='autonomous' and self.allowed(c)
+                       and self.space(m,other) is not None)
+            ready=now>=m.talk
+            options=policy.menu(now,held,social,peer and ready,c['notify'] and ready,
+                                can_paint,signal,not seen or not peer)
+            policy.next=time.monotonic()+c['period']
+            if options:
+                context=(f'You are explorer {m.name}. Last move: {m.move}. '
+                         f'Previous choice: {policy.intent or "none"}. Saved impressions: {len(policy.saved)}.')
+                if social: context+=f' Partner visible: {bool(seen)}. In hearing range: {peer}.'
+                if c['clock']: context+=' Local clock '+datetime.now().isoformat(timespec='minutes')
+                context+='\nRecent notes:\n'+m.book.context(True,c['share'])
+                if c['share'] and m.eye: context+='\nClassifier guess: '+m.eye[0]
+                probs=self.engine.decide(m,options,context)
+                with self.lock: valid=self.cfg==c and m.name not in self.commands
+                if valid and time.monotonic()<self.started+c['minutes']*60:
+                    pick=policy.choose(probs,time.monotonic(),step)
+                    self.event(m.name+' chose '+pick)
+                    if pick=='find': self.mission('seeking')
+                    elif pick=='remember':
+                        policy.saved=(policy.saved+[(m.memory.clone(),list(m.frame),step)])[-3:]
+                    elif pick=='recall':
+                        vector,labels,origin=policy.saved.pop()
+                        policy.saved.insert(0,(vector,labels,origin))
+                        m.memory=vector.clone(); m.frame=list(labels)
+                        m.active=m.memory
+                        m.next=time.monotonic()+c["interval"]
+                        self.event(f'{m.name} recalled step {origin}')
+                    elif pick=='speak':
+                        target=other.name if peer and (not c['notify'] or random.random()<.5) else 'you'
+                        prompt=f'You are explorer {m.name}. Speak to {target}. Last move: {m.move}.'
+                        if c['clock']: prompt+=' Local clock '+datetime.now().isoformat(timespec='minutes')
+                        prompt+='\nRecent notes:\n'+m.book.context(target=='you',c['share'])
+                        if c['share'] and m.eye: prompt+='\nClassifier guess: '+m.eye[0]
+                        m.direct=True
+                        self.engine.say_selected(m,prompt)
         if fixed: scores=np.zeros(len(poses))
-        if due: m.next=time.monotonic()+c['interval']
+        if due and pick!='recall': m.next=time.monotonic()+c['interval']
         if prompt:
             m.talk=time.monotonic()+c['talk']
             if m.question: m.book.note('User: '+m.question)
@@ -271,18 +334,22 @@ class Session:
         if due and c['share']: m.book.observe(m.eye)
         if not c['share']: m.book.images.clear()
         with self.lock: unchanged=self.cfg==c
-        if unchanged and time.monotonic()<self.started+c['minutes']*60 and self.allowed(c) and (action=='paint' or (due and c['paint']=='auto' and now-self.started>=c['cooldown'])):
-            self.place(m,other,c,action=='paint')
+        if unchanged and time.monotonic()<self.started+c['minutes']*60 and self.allowed(c) and (action=='paint' or pick=='paint' or (due and c['paint']=='auto' and now-self.started>=c['cooldown'])):
+            self.place(m,other,c,'manual' if action=='paint' else 'vote' if pick=='paint' else 'timer')
         self.room.pose=m.pose
         for k,p in enumerate(poses):
             if not self.room.can_move(p) or (other and np.linalg.norm(p[:2]-other.pose[:2])<.65):
                 scores[k]=-np.inf
         scores[[1,5,6]]+=.035
         scores[[3,4]]-=min(.25,.03*m.turns)
+        if enabled and policy.turns and policy.intent=='explore':
+            scores[[1,5,6]]+=.35
         best=np.flatnonzero(np.isclose(scores,scores.max(),atol=1e-5))
         j=int(random.choice(best))
         guidance='roam'
-        if fixed:
+        if not held and policy.turns and policy.intent in ('observe','rest'):
+            j=0; guidance=policy.intent
+        elif fixed:
             j=0
             guidance='hold' if held else 'home'
         elif self.task=='met':
@@ -298,6 +365,9 @@ class Session:
             if math.cos(angle)>.96:
                 j=next((k for k in (1,5,6) if np.isfinite(scores[k])),turn)
             guidance='return'
+        if policy.turns:
+            if guidance=='roam' and policy.intent=='explore': guidance='explore'
+            policy.turns-=1
         m.turns=m.turns+1 if j in (3,4) else 0
         m.move=LABELS[j]
         m.trail=(m.trail+[m.pose.tolist()])[-250:]
@@ -305,13 +375,13 @@ class Session:
         current=base64.b64encode(buf.getvalue()).decode()
         if due:
             m.sample=current; m.sample_step=self.data['step']
-        record=dict(task=self.task,visible=bool(seen) if social else None,
+        record=dict(decision=policy.report if pick else None,task=self.task,visible=bool(seen) if social else None,
                     heard=m.book.cue if social and step<=m.book.until else None,
                     guidance=guidance,sample_step=m.sample_step,agent=m.name,pose=m.pose.tolist(),eye=m.eye,delta=m.readout,frame=m.frame,
                     norm=m.strength,next=m.move,measured=due,vote=m.vote,distance=distance)
         m.pose=poses[j]
         agents=self.data['agents'].copy()
-        agents[m.name]=dict(record,notes=m.book.context(True,c["share"]),image=current,sample=m.sample,trail=m.trail)
+        agents[m.name]=dict(record,executive=policy.report,saved=[item[2] for item in policy.saved],notes=m.book.context(True,c["share"]),image=current,sample=m.sample,trail=m.trail)
         if not other: agents.pop('B',None)
         self.update(agents=agents,step=self.data['step']+1,status='Resting',
                     objects=[[x,z] for x,z,_ in self.room.objects])

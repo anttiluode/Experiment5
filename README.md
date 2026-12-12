@@ -36,7 +36,28 @@ The first use of each model may download weights from Hugging Face. Eye mode loa
 
 Enable B alternates A and B on one worker. B leaves the scene when disabled and keeps its position unless blocked on return. The dashboard shows each last observation before the displayed next move. The two snapshots are asynchronous. The map and distance are for the viewer. Changing the loop, bridge or gains clears both memories. Clear memory resets one explorer in place.
 
-In talk mode the local clock is opt-in. Ask bypasses the proactive vote. Message me permits messages on the page only. Talk to peer enables the local text channel within eight units. There is no map, file access or external messaging tool available to the model. A proactive vote compares single-letter send and quiet probabilities. Sending requires at least 0.5 probability and 0.10 lift over that explorer's running baseline. The first vote calibrates it. When both destinations are available the program samples the recipient. Text can still be invented. Speech never feeds the visual measurement or the painter as a prompt.
+In talk mode the local clock is opt-in. Ask bypasses the proactive vote. Message me permits messages on the page only. Talk to peer enables the local text channel within eight units. There is no map, file access or external messaging tool available to the model. With the executive off, a proactive vote compares single-letter send and quiet probabilities. Sending requires at least 0.5 probability and 0.10 lift over that explorer's running baseline. The first vote calibrates it. When both destinations are available the program samples the recipient. Text can still be invented. Speech never feeds the visual measurement or the painter as a prompt.
+
+## Qwen action selection
+
+Use **talk → Qwen chooses**. This optional executive replaces the ordinary proactive speech ballot. Set **Decision · sec** for each explorer (30 by default, minimum 10). **Speech · sec** sets the independent minimum interval for unsolicited speech (90 by default, minimum 10). Ask, meeting greetings, Share and the single peer reply still bypass that interval. The executive stays off in eye and silent modes. Manual commands and an active meeting task take priority.
+
+| Choice | Effect |
+|---|---|
+| Observe | Hold position for three local turns with regular visual measurements |
+| Explore | Add a forward preference for four local turns, respecting collision and return controls |
+| Speak | Write to a permitted recipient, subject to range and speech cooldown |
+| Paint | Request one render if autonomous painting is eligible |
+| Remember | Copy the current slow vector and its labels into one of three RAM slots |
+| Recall | Cycle a saved vector back into the slow frame. Positive frame gain lets it influence the next measurement |
+| Find | Start the cooperative search when peer interaction is enabled and contact is missing |
+| Rest | Stay in place for three local turns and skip routine Qwen measurements during the break |
+
+The model receives the visual intervention and context including recent notes, previous choice and contact status. It scores letters in two forward passes with reversed action order. The displayed vote is a softmax of averaged letter logits over available actions. It is not a calibrated probability of intent. Each explorer maintains a separate moving baseline per menu. The controller picks the highest score using log vote lift plus 0.25 times log vote probability minus 1.5 times exponentially decaying action fatigue. First use of each menu initializes its baseline from the current vote. Each action also has a short lockout. These are engineered selection rules. Visual fatigue remains separate.
+
+The card shows the last available menu and winning step. steps.jsonl records decisions on voting steps. Toggling the executive clears its slots and vote statistics. Clear memory and loop, scene, bridge or gain changes also reset them. No extra model loads are required.
+
+For a conservative trial select **autonomous**, **frame**, session cap **2**, rest **300**. No render is guaranteed. Paint disappears from the ballot when there is no space ahead, no signal, no remaining budget or an active cooldown. The first vote can paint immediately. Paint once remains available for manual experiments. Every successful render records its trigger (manual, timer or vote) in paint.jsonl.
 
 ## Finding the other explorer
 
@@ -52,7 +73,7 @@ Select **talk**, check **Enable B** and **Talk to peer**, and release both bodie
 
 - Start with one explorer, 1200 ms rest after each step, 10 seconds between regular Qwen measurements per explorer and 90 seconds between proactive votes. Ask, painting requests and speech votes can trigger extra measurements. Generation uses a fresh per-call KV cache and at most 36 new tokens.
 - The session pauses after 30 minutes. Resume restarts the time window and retains the paint count. Closing the tab alone does not stop the server. Pause and setting changes take effect between jobs. Stop with Ctrl+C.
-- Painting defaults to off. Manual permits Paint once. Auto adds a timer, with the first automatic attempt after a cooldown from session start. It is an engineered schedule. Both routes share a 300-second cooldown and three successful paintings per process by default. Zero cap disables painting. There is a persistent limit of 100 additional canvases. Pictures require free space ahead. Old pictures stay in place.
+- Painting defaults to off. Manual permits Paint once. Timer (internally auto) adds a timer, with the first automatic attempt after a cooldown from session start. It is an engineered schedule. Manual, timer and autonomous routes share a 300-second cooldown and three successful paintings per process by default. Zero cap disables painting. There is a persistent limit of 100 additional canvases. Pictures require free space ahead. Old pictures stay in place.
 - Qwen moves to CPU for painting. SDXL uses model CPU offload on CUDA. Switching painting off releases the pipeline on the next active step. Eye mode parks Qwen weights on CPU. Pause retains allocated memory. Python worker errors pause the session. These measures cannot prevent a driver crash, overheating or an OS shutdown.
 - steps.jsonl rotates at about 8 MB and keeps one previous segment. paint.jsonl records settings and seed. Chat events are held in memory. Restart restores the paintings, not agent memories or limits.
 
