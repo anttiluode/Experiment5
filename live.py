@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageDraw
-from paired import Trial
+from paired import Trial, Sweep
 from executive import Executive
 from social import Notebook, request, hear, sight, steer
 from engine import Engine,Room,MOVES,LABELS
@@ -110,6 +110,7 @@ class Session:
                     self.testing=None
                 elif (d['test'] in ('A','B') and not self.testing and self.ready()):
                     self.testing=d['test']
+                    self.sweep=d.get('sweep') is True
                     self.trial=None
                     self.data.pop('trial',None)
                     self.data.pop('preview',None)
@@ -152,7 +153,7 @@ class Session:
         with self.lock:
             if not self.testing or self.cfg!=c: return
             if self.trial is None:
-                self.trial=Trial(self.people,self.testing,c,self.data['step'])
+                self.trial=(Sweep if self.sweep else Trial)(self.people,self.testing,c,self.data['step'])
                 self.data.update(trial=self.trial.report,preview=self.trial.thumbnail)
             t=self.trial
         if t.report['complete'] or time.monotonic()<t.next: return
@@ -171,7 +172,7 @@ class Session:
 
     def state(self):
         with self.lock:
-            return dict(self.data,build='5.4',testing=self.testing,ready=self.ready(),busy_seconds=int(time.monotonic()-self.since),
+            return dict(self.data,build='5.5',testing=self.testing,ready=self.ready(),busy_seconds=int(time.monotonic()-self.since),
                         inbox={n:len(q) for n,q in self.questions.items()},cfg=self.cfg.copy(),painted=self.count,
                         remaining=max(0,math.ceil(self.until-time.monotonic())),
                         seconds=max(0,int(self.started+self.cfg['minutes']*60-time.monotonic())))

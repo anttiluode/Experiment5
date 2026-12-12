@@ -66,3 +66,29 @@ class Paired(unittest.TestCase):
         self.assertEqual(row['slow_cos'],row['no_feedback_cos'])
         self.assertEqual(row['A']['votes'],row['B']['votes'])
         self.assertIsNone(cosine(np.zeros(2),np.ones(2)))
+
+    def test_sweep(self):
+        from paired import control_direction
+        s=self.s
+        s.cfg.update(mode='talk')
+        s.tick();s.tick()
+        s.cfg['executive']=True
+        history=[m.memory.copy() for m in s.people]
+        engine=s.engine
+        engine.repeat_view=lambda m,cache,c:engine.step(m,[],c,True,'')
+        engine.decide=lambda m,*args:{'observe':float(.5+.1*m.memory[1])}
+        s.control(dict(test='B',sweep=True))
+        for _ in range(210): s.tick()
+        t=s.state()['trial']
+        self.assertTrue(t['complete'])
+        rows=t['samples']
+        self.assertEqual(len(rows),210)
+        self.assertEqual(sum('A' in x for x in rows),28)
+        self.assertEqual(rows[60]['A']['votes'],rows[180]['B']['votes'])
+        self.assertNotEqual(rows[60]['A']['votes'],rows[180]['A']['votes'])
+        self.assertEqual(rows[29]['slow_cos'],rows[29]['no_feedback_cos'])
+        self.assertTrue(all(x['image_cos']==1 for x in rows))
+        for m,v in zip(s.people,history):np.testing.assert_array_equal(m.memory,v)
+        for k in ('A','B'):
+            self.assertAlmostEqual(np.linalg.norm(control_direction('random',k,32)),1)
+            self.assertEqual(sorted(control_direction('shuffled',k,32)),list(range(32)))

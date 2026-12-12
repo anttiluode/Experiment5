@@ -166,6 +166,11 @@ class Engine:
                     scores += goals@norm(m.active,dim=0)
             return scores.cpu().numpy()
 
+    def repeat_view(self,m,cached,cfg):
+        source,m.eye,m.bridge_info=cached
+        with self.t.inference_mode():
+            self.measure(m,source,cfg,'')
+
     def measure(self,m,source,cfg,prompt):
         """Three identical carriers: clean, image, image with previous frame."""
         from buddy.qwen import resid_module
@@ -177,6 +182,11 @@ class Engine:
         feedback = t.zeros_like(visual)
         if cfg['frame'] and m.memory is not None:
             feedback = unit(m.memory@b.R)*b.hbar*cfg['frame']
+            kind=cfg.get('feedback_control')
+            if kind in ('random','shuffled'):
+                from paired import control_direction
+                v=t.as_tensor(control_direction(kind,m.name,feedback.numel()),device=feedback.device)
+                feedback=feedback[v.long()] if kind=='shuffled' else v.to(feedback)*feedback.norm()
         push = t.stack([t.zeros_like(visual),visual,visual+feedback])[:,None,:]
         ids = b.tok('I pause for a moment and notice',return_tensors='pt').input_ids.to(self.device)
         with injected(resid_module(b.model,b.l_steer),push):

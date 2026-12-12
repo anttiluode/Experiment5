@@ -70,3 +70,64 @@ class Trial:
                    no_feedback_cos=cosine(*self.control))
         self.report=dict(self.report,samples=samples+[row],complete=len(samples)+1==ROUNDS)
         self.next=time.monotonic()+self.cfg['interval']
+
+# All branches restart from the same frozen pair. Only one branch runs at a time.
+CONDITIONS = [('aligned',g) for g in (0.,.01,.02,.05)] + [
+    ('shuffled',.02), ('random',.02), ('swap',.02)]
+LENGTH = 30
+CHECKS = (1,6,15,30)
+SEED = 5142
+
+
+def control_direction(kind, name, size):
+    """Fixed coordinate shuffle shared by A/B, or independent fixed unit noise."""
+    rng=np.random.default_rng(SEED if kind=='shuffled' else SEED+1+int(name=='B'))
+    if kind=='shuffled':
+        return rng.permutation(size)
+    v=rng.standard_normal(size)
+    return v/np.linalg.norm(v)
+
+
+class Sweep:
+    def __init__(self,people,source,cfg,step):
+        self.start=Trial(people,source,cfg,step)
+        self.thumbnail=self.start.thumbnail
+        self.start.people[0].view=self.start.im
+        self.report=dict(self.start.report, rounds=len(CONDITIONS)*LENGTH,
+                         protocol='sweep',seed=SEED,exposures=LENGTH,checkpoints=CHECKS,
+                         conditions=CONDITIONS, samples=[])
+        self.next=0
+        self.cache={}
+
+    def advance(self,engine):
+        samples=self.report['samples']
+        branch,index=divmod(len(samples),LENGTH)
+        kind,gain=CONDITIONS[branch]
+        n=index+1
+        if not index:
+            self.pair=Trial(self.start.people,'A',dict(self.start.cfg,frame=gain),self.report['step'])
+            if kind=='swap':
+                a,b=self.pair.people
+                a.memory,b.memory=b.memory,a.memory
+                self.pair.control.reverse()
+        pair=self.pair
+        row=dict(condition=kind,gain=gain,round=n)
+        for i,m in enumerate(pair.people):
+            cfg=dict(pair.cfg,feedback_control=kind)
+            if m.name in self.cache:
+                engine.repeat_view(m,self.cache[m.name],cfg)
+            else:
+                engine.step(m,[self.start.im.copy()],cfg,True,'')
+                self.cache[m.name]=(m.signal,m.eye,m.bridge_info)
+            pair.control[i]=.85*pair.control[i]+.15*array(m.delta)
+            if n in CHECKS:
+                item=dict(slow=m.frame,feedback_ratio=m.feedback_ratio)
+                if cfg['executive'] and cfg['mode']=='talk':
+                    item['votes']={k:round(p,6) for k,p in engine.decide(m,OPTIONS,PROMPT).items()}
+                row[m.name]=item
+        a,b=pair.people
+        row.update(image_cos=cosine(a.delta,b.delta),active_cos=cosine(a.active,b.active),
+                   slow_cos=cosine(a.memory,b.memory),no_feedback_cos=cosine(*pair.control))
+        if not samples:
+            self.report=dict(self.report,stimulus=dict(eye=a.eye,bridge=a.bridge_info,delta=a.readout))
+        self.report=dict(self.report,samples=samples+[row],complete=len(samples)+1==self.report['rounds'])

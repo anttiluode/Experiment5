@@ -111,12 +111,20 @@ Run `python -m unittest -v` for model-free session and hook tests. These do not 
 
 Based on [Experiment4](https://github.com/anttiluode/Experiment4) and [LilBuddy](https://github.com/anttiluode/LilBuddy). MIT code license. Model licenses apply separately.
 
-## Same-view test and AI reports · v5.4
+## Same-view test and AI reports · v5.5
 
 Use the **How it works** tab for the field guide. Enable both explorers in silent or talk mode with a positive image gain and a real or shuffled bridge. Let each get a measurement. Select A or B and check **Same-view test**. Hold the source first to keep a particular scene. The test captures its latest raw view at the next worker boundary. The last live cards stay frozen below the test.
 
-Six rounds run at the Qwen interval on copies of the original histories. Each round measures the same pixels twice. The bodies, messages, live memories and paintings wait. The session clock and cooldowns continue. Uncheck to resume. The latest result stays available until a new trial or restart, and is written to last_test.json inside the chosen world folder.
+Quick mode runs six rounds. These run at the Qwen interval on copies of the original histories. Each round measures the same pixels twice. The bodies, messages, live memories and paintings wait. The session clock and cooldowns continue. Uncheck to resume. The latest result stays available until a new trial or restart, and is written to last_test.json inside the chosen world folder.
 
 The table reports A/B cosine similarity for image-only deltas, immediate responses with feedback, the evolving slow memories, and a zero-feedback control initialized from those same memories. The control accumulates image-only deltas. It differs from the longer passive history in the live cards. A dash means undefined. In talk mode with Qwen chooses enabled, identical prompts score a four-action ballot without names, notebooks, baseline adjustment, fatigue or execution. A divergence can reflect history or numerical sensitivity. Repeat with zero gain and other scenes.
 
 **Copy report for AI** copies a live snapshot plus the most recent trial if available. Images and trails are excluded. Check the separate option to include notebook and message text. Clipboard fallback provides selectable text. No report is sent automatically.
+
+### Controls sweep
+
+Select **Controls · 7 × 30** before checking Same-view test. The worker caches each copy's DeiT signal and runs one pair per normal step rest. Allow at least 4 minutes at 1200 ms. Uncheck to cancel. A session timeout pauses the sweep until Resume.
+
+Each branch starts fresh from the captured histories. Aligned gains are 0, 0.01, 0.02 and 0.05. Compare the next three branches against aligned 0.02. Shuffled applies one common fixed permutation to the projected feedback coordinates. Random replaces feedback with independent fixed directions per explorer at the same norm. Swap exchanges the initial slow memories. It should exchange their votes and preserve pair cosines up to numerical noise. This checks wiring.
+
+The full file includes every round. Rounds 1, 6, 15 and 30 include slow labels and optional votes. Check image agreement first, then compare slow similarity and vote differences across matched rounds. Gain zero should match the averaging control. Arbitrary persistent pushes can also hold states apart. Repeat across different scenes and histories before generalizing.
