@@ -6,12 +6,12 @@ import numpy as np
 from PIL import Image,ImageDraw
 from engine import Engine,Room,MOVES,LABELS
 
-defaults=dict(two=False,mode='eye',bridge='real',frame=0.,gain=.06,fatigue=.7,
+defaults=dict(scene='valley',radius=12,holdA=False,holdB=False,two=False,mode='eye',bridge='real',frame=0.,gain=.06,fatigue=.7,
               delay=1200,interval=10,clock=False,notify=False,peer=False,talk=90,
               paint='off',limit=3,cooldown=300,source='eye',minutes=30,paused=False)
-ranges=dict(frame=(0,.1),gain=(0,.2),fatigue=(0,2),delay=(300,10000),
+ranges=dict(radius=(0,80),frame=(0,.1),gain=(0,.2),fatigue=(0,2),delay=(300,10000),
             interval=(2,180),talk=(30,1800),limit=(0,50),cooldown=(60,3600),minutes=(1,480))
-choices=dict(mode=['eye','silent','talk'],bridge=['real','shuffled','off'],
+choices=dict(scene=['valley','plain'],mode=['eye','silent','talk'],bridge=['real','shuffled','off'],
              paint=['off','manual','auto'],source=['eye','frame'])
 
 
@@ -35,6 +35,7 @@ class Mind:
         self.clear()
 
     def clear(self):
+        self.sample=None; self.sample_step=None
         self.fatigue=0.
         self.delta=self.memory=self.signal=self.mean=None
         self.frame=[]; self.readout=[]; self.eye=[]
@@ -89,7 +90,7 @@ class Session:
                 return
             name=d['agent']; action=d['action']
             if name not in ('A','B') or (name=='B' and not self.cfg['two']): raise ValueError()
-            if action not in ('clear','ask','paint') or self.cfg['paused']: raise ValueError()
+            if action not in ('clear','ask','paint','home') or self.cfg['paused']: raise ValueError()
             if action=='ask' and (self.cfg['mode']!='talk' or not str(d.get('text','')).strip()): raise ValueError()
             if action=='paint' and not self.allowed(self.cfg): raise ValueError()
             if name in self.commands: raise ValueError('Command pending')
@@ -143,7 +144,7 @@ class Session:
             self.event('Time limit reached. Resume starts a fresh time window.')
             return
         if c['paused']: return
-        if any(c[k]!=self.previous.get(k) for k in ('bridge','mode','gain','frame')):
+        if any(c[k]!=self.previous.get(k) for k in ('bridge','mode','gain','frame','scene')):
             for m in self.people: m.clear()
         if self.previous.get('two')!=c['two']:
             for m in self.people: m.heard=''
@@ -154,16 +155,23 @@ class Session:
             self.engine.release(c['mode']=='eye')
         if not c['peer']:
             for m in self.people: m.heard=''
+        self.room.scenic=c['scene']=='valley'
         self.previous=c
         i=self.data['step']%2 if c['two'] else 0
         m=self.people[i]; other=self.people[1-i] if c['two'] else None
         with self.lock: action,msg=self.commands.pop(m.name,('',''))
+        held=c['hold'+m.name]
+        if action=='home':
+            m.pose=spawn(self.room,-1 if m.name=='A' else 1,other)
+            m.trail=[]; m.turns=0; m.next=0
+            self.event(m.name+' returned to the gallery')
         if action=='clear': m.clear()
         if action=='ask' and c['mode']=='talk':
             m.question=msg; self.event('You → '+m.name+' · '+msg)
         poses=[self.room.step_pose(m.pose,a) for a in MOVES]
         if other: self.room.objects.append((*other.pose[:2],other.sprite))
-        try: views=[self.room.frame(p) for p in poses]
+        fixed=held or action=='home'
+        try: views=[self.room.frame(p) for p in (poses[:1] if fixed else poses)]
         finally:
             if other: self.room.objects.pop()
         distance=float(np.linalg.norm(m.pose[:2]-other.pose[:2])) if other else None
@@ -180,6 +188,7 @@ class Session:
             if m.question: prompt+='\nUser asks: '+m.question
         self.update(status=m.name+(' · measuring Qwen' if due else ' · scanning'))
         scores=self.engine.step(m,views,c,due,prompt)
+        if fixed: scores=np.zeros(len(poses))
         if due: m.next=time.monotonic()+c['interval']
         if prompt:
             m.talk=time.monotonic()+c['talk']
@@ -199,15 +208,31 @@ class Session:
         scores[[3,4]]-=min(.25,.03*m.turns)
         best=np.flatnonzero(np.isclose(scores,scores.max(),atol=1e-5))
         j=int(random.choice(best))
+        guidance='roam'
+        if fixed:
+            j=0
+            guidance='hold' if held else 'home'
+        elif c['radius'] and np.linalg.norm(m.pose[:2])>c['radius']:
+            # Explicit navigation aid, kept separate from Qwen and the visual score.
+            x,z,y=m.pose
+            angle=math.atan2(-x,-z)-y
+            turn=3 if math.sin(angle)>=0 else 4
+            j=turn
+            if math.cos(angle)>.96:
+                j=next((k for k in (1,5,6) if np.isfinite(scores[k])),turn)
+            guidance='return'
         m.turns=m.turns+1 if j in (3,4) else 0
         m.move=LABELS[j]
         m.trail=(m.trail+[m.pose.tolist()])[-250:]
-        record=dict(agent=m.name,pose=m.pose.tolist(),eye=m.eye,delta=m.readout,frame=m.frame,
+        buf=io.BytesIO(); views[0].save(buf,'JPEG')
+        current=base64.b64encode(buf.getvalue()).decode()
+        if due:
+            m.sample=current; m.sample_step=self.data['step']
+        record=dict(guidance=guidance,sample_step=m.sample_step,agent=m.name,pose=m.pose.tolist(),eye=m.eye,delta=m.readout,frame=m.frame,
                     norm=m.strength,next=m.move,measured=due,vote=m.vote,distance=distance)
         m.pose=poses[j]
-        buf=io.BytesIO(); views[0].save(buf,'JPEG')
         agents=self.data['agents'].copy()
-        agents[m.name]=dict(record,image=base64.b64encode(buf.getvalue()).decode(),trail=m.trail)
+        agents[m.name]=dict(record,image=current,sample=m.sample,trail=m.trail)
         if not other: agents.pop('B',None)
         self.update(agents=agents,step=self.data['step']+1,status='Resting',
                     objects=[[x,z] for x,z,_ in self.room.objects])

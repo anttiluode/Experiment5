@@ -44,6 +44,36 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):s.control(cmd)
         s.started-=2000;s.tick()
         self.assertTrue(s.cfg['paused'])
+    def test_hold_home_and_measurement(self):
+        s=self.s
+        self.change(holdA=True,mode='silent')
+        s.tick()
+        a=s.people[0]
+        self.assertEqual(a.move,'wait')
+        self.assertEqual(a.sample,s.data['agents']['A']['image'])
+        self.change(holdA=False)
+        a.pose[0]=50.
+        s.tick()
+        self.assertEqual(s.data['agents']['A']['guidance'],'return')
+        self.assertNotEqual(a.sample,s.data['agents']['A']['image'])
+        s.control(dict(agent='A',action='home'))
+        s.tick()
+        self.assertLess(np.linalg.norm(a.pose[:2]),4.)
+        self.assertEqual(a.sample_step,2)
+
+    def test_valley(self):
+        r=self.s.room
+        plain=r.frame()
+        r.scenic=True
+        scene=r.frame()
+        self.assertEqual(scene.size,(224,224))
+        self.assertNotEqual(plain.tobytes(),scene.tobytes())
+        self.assertEqual(scene.tobytes(),r.frame([0,0,math.tau]).tobytes())
+        self.change(scene='plain',radius=0)
+        self.s.people[0].pose[0]=-50.
+        self.s.tick()
+        self.assertEqual(self.s.data['agents']['A']['guidance'],'roam')
+
     def test_hook(self):
         class Module:
             removed=False

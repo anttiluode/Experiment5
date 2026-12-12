@@ -37,6 +37,7 @@ async function send(data){
 }
 const set=(key,value)=>send({key,value})
 const controls=[
+ ['Landscape'],['scene','World',['valley','plain']],['radius','Return radius · 0 off',0,80,1],
  ['Explorers'],['two','Enable B'],['mode','Loop',['eye','silent','talk']],['bridge','Image link',['real','shuffled','off']],
  ['gain','Image gain',0,.2,.01],['frame','Frame gain',0,.1,.01],['fatigue','Fatigue',0,2,.1],
  ['Work limits'],['delay','Rest · ms',300,10000,100],['interval','Qwen · sec',2,180,1],['minutes','Pause · min',1,480,1],
@@ -57,11 +58,13 @@ for(let [k,label,x,y,z] of controls){
 $('pause').onclick=()=>set('paused',!state.cfg.paused)
 for(let n of ['A','B']){
  let el=document.createElement('article');el.id='card'+n
- el.innerHTML='<h2>Explorer '+n+'</h2><img alt="Waiting for view"><p></p><small>DEIT / IMAGE GUESSES</small><p></p><small>QWEN / IMAGE MINUS CLEAN</small><p></p><small>SLOW FRAME</small><p></p><p></p><form><input placeholder="Ask in talk mode" maxlength="300" required><button>Ask</button></form><div class="row"><button>Paint once</button><button>Clear memory</button></div>'
+ el.innerHTML='<h2>Explorer '+n+'</h2><img alt="Waiting for view"><p></p><small>DEIT / IMAGE GUESSES</small><p></p><div class="row"><img class="sample" alt="Measured view" style="display:none;width:76px;margin:4px 0"><small>QWEN / IMAGE MINUS CLEAN</small></div><p></p><small>SLOW FRAME</small><p></p><p></p><form><input placeholder="Ask in talk mode" maxlength="300" required><button>Ask</button></form><div class="row buttons"><button>Paint once</button><button>Clear memory</button><button>Home</button><button>Hold</button></div>'
  let input=el.querySelector('input')
  el.querySelector('form').onsubmit=async e=>{e.preventDefault();if(await send({agent:n,action:'ask',text:input.value}))input.value=''}
- el.querySelector('.row').children[0].onclick=()=>send({agent:n,action:'paint'})
- el.querySelector('.row').children[1].onclick=()=>send({agent:n,action:'clear'})
+ el.querySelector('.buttons').children[0].onclick=()=>send({agent:n,action:'paint'})
+ el.querySelector('.buttons').children[1].onclick=()=>send({agent:n,action:'clear'})
+ el.querySelector('.buttons').children[2].onclick=()=>send({agent:n,action:'home'})
+ el.querySelector('.buttons').children[3].onclick=()=>set('hold'+n,!state.cfg['hold'+n])
  $('cards').append(el)
 }
 function render(s){
@@ -74,12 +77,13 @@ function render(s){
  put('budget',s.seconds+'s left · '+s.painted+'/'+c.limit+' paintings · '+s.remaining+'s cooldown')
  put('status',(c.paused?'Paused · ':'')+s.status+' · step '+s.step)
  put('modeTitle',{eye:'Vision only',silent:'Silent Qwen',talk:'Conversation enabled'}[c.mode])
- put('details',{eye:'DeiT explores by visual fatigue. Qwen and painting are idle.',silent:'A fixed carrier measures the image effect. No text generation or speech votes.',talk:'Ask directly, or enable occasional messages. Partner hearing range is 8 units.'}[c.mode]+' Changing loop, link or gains resets both memories. Auto paint uses a timer.')
+ put('details',{eye:'DeiT explores by visual fatigue. Qwen and painting are idle.',silent:'A fixed carrier measures the image effect. No text generation or speech votes.',talk:'Ask directly, or enable occasional messages. Partner hearing range is 8 units.'}[c.mode]+' Changing world, loop, link or gains resets both memories. Auto paint uses a timer.')
  put('events',s.events.join('\n\n'))
  let g=$('map').getContext('2d'); g.clearRect(0,0,440,320)
  let points=[...(s.objects||[]),...Object.values(s.agents).flatMap(a=>a.trail)]
- let scale=140/Math.max(5,...points.map(([x,z])=>Math.max(Math.abs(x),Math.abs(z))))
+ let scale=140/Math.max(5,c.radius,...points.map(([x,z])=>Math.max(Math.abs(x),Math.abs(z))))
  let xy=([x,z])=>[220+x*scale,160-z*scale]
+ if(c.radius){g.strokeStyle='#57746c';g.setLineDash([4,5]);g.beginPath();g.arc(220,160,c.radius*scale,0,Math.PI*2);g.stroke();g.setLineDash([])}
  g.fillStyle='#ddbd82';for(let p of s.objects||[]){let [x,y]=xy(p);g.fillRect(x-3,y-3,6,6)}
  for(let n of ['A','B']){
  let el=$('card'+n),m=s.agents[n]
@@ -88,10 +92,14 @@ function render(s){
  let buttons=el.querySelectorAll('button')
  buttons[0].disabled=c.paused||c.mode!=='talk'
  buttons[1].disabled=c.paused||c.mode==='eye'||c.paint==='off'||s.remaining>0||s.painted>=c.limit||c.bridge==='off'
- buttons[2].disabled=c.paused
+ buttons[2].disabled=buttons[3].disabled=c.paused
+ buttons[4].textContent=c['hold'+n]?'Release':'Hold'
  if(!m)continue
  el.querySelector('img').src='data:image/jpeg;base64,'+m.image
- let fields=['Next move · '+m.next,m.eye.join(' · '),m.delta.join(' · ')||'—',m.frame.join(' · ')||'—',c.mode==='eye'?'':(m.measured?'Measured':'Last measurement')+' · Δ norm '+m.norm+(m.vote.send!=null?' · send '+m.vote.send+' / lift '+m.vote.lift:'')]
+ let shot=el.querySelector('.sample')
+ shot.style.display=m.sample?'block':'none'
+ if(m.sample){shot.src='data:image/jpeg;base64,'+m.sample;shot.title='Measured at step '+m.sample_step}
+ let fields=[m.guidance+' · next move '+m.next,m.eye.join(' · '),m.delta.join(' · ')||'—',m.frame.join(' · ')||'—',c.mode==='eye'?'':(m.measured?'Measured':'Last measurement')+' · step '+(m.sample_step??'—')+' · Δ norm '+m.norm+(m.vote.send!=null?' · send '+m.vote.send+' / lift '+m.vote.lift:'')]
  el.querySelectorAll('p').forEach((p,i)=>p.textContent=fields[i])
  g.strokeStyle=g.fillStyle=n==='A'?'skyblue':'orange';g.beginPath();for(let p of m.trail)g.lineTo(...xy(p));g.stroke()
  let [x,y]=xy(m.pose);g.beginPath();g.arc(x,y,6,0,7);g.fill();g.fillText(n,x+8,y);g.beginPath();g.moveTo(x,y);g.lineTo(x+17*Math.sin(m.pose[2]),y-17*Math.cos(m.pose[2]));g.stroke()

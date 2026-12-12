@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw
 
 class Room:
     def __init__(self, photos):
+        self.scenic = False
         self.photos = photos
         n = len(photos)
         self.objects = [
@@ -53,6 +54,10 @@ class Room:
         d = ImageDraw.Draw(im)
         d.rectangle((0, 112, 224, 224), fill=(115, 105, 90))
         if ids: im = Image.new("I", (224,224), -1)
+        elif self.scenic:
+            from valley import landscape
+            im = landscape(pose)
+            d = ImageDraw.Draw(im)
         x, z, y = pose
         c, s = math.cos(y), math.sin(y)
         visible = []
@@ -69,6 +74,14 @@ class Room:
                 if ids:
                     im.paste(index, (left, top, left+size, top+size))
                     continue
+                if self.scenic and size>=8:
+                    w=max(1,size//40)
+                    base=112+int(86/v)
+                    mid=left+size//2
+                    d.ellipse((left,base-w,left+size,base+w),'#5c6846')
+                    d.line((mid,112,mid,base),'#54362c',w*3)
+                    d.rectangle((left-w*2,top-w*2,left+size+w*2-1,top+size+w*2-1),'#47342e')
+                    d.rectangle((left-w,top-w,left+size+w-1,top+size+w-1),'#f8deb4')
                 im.paste(p.resize((size, size)), (left, top))
         return im
 

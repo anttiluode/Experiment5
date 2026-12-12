@@ -17,6 +17,15 @@ Open [localhost on port 7862](http://127.0.0.1:7862). Provide at least four JPG,
 
 The first use of each model may download weights from Hugging Face. Eye mode loads facebook/deit-small-patch16-224. Silent and talk add Qwen/Qwen3-1.7B and Aluode/LilBuddyLenses. Painting adds stabilityai/sdxl-turbo using the same checkpoint names as Experiment4. Allow substantial disk and system RAM for offload. Memory use and throughput on a 12 GB card are unverified.
 
+## Valley and observation controls
+
+**Valley** is the default CPU-rendered environment. The trees, paths, river and skyline are decorative. Only photographs, paintings and active explorers affect collisions. The scenery reaches DeiT and can bias every downstream readout. Select **plain** for the original background. Switching worlds clears both memories but preserves poses and artwork.
+
+- **Hold** freezes one body while sampling continues. **Release** restores movement. Hold still permits paint and messages according to the other controls.
+- **Home** relocates one explorer to a safe spot near the gallery on its next active turn. It clears the trail and requests a fresh measurement, preserving memory. Use Clear memory separately for a clean comparison.
+- **Return radius** defaults to 12 units from the origin. Past the dashed circle the controller steers inward until back inside. This is a navigation aid, not a trained behavior or guaranteed path through obstacles. Set zero for unrestricted travel.
+- Compare the large live view with the small snapshot beside the Qwen readout. The snapshot shows the input to the last measurement. The slow frame still includes earlier samples.
+
 ## Controls
 
 | Loop | Work performed |
