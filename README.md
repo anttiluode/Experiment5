@@ -110,3 +110,13 @@ Keep speech and paint off. Observe eye, then silent with frame gain zero. Compar
 Run `python -m unittest -v` for model-free session and hook tests. These do not measure neural grounding or GPU stability.
 
 Based on [Experiment4](https://github.com/anttiluode/Experiment4) and [LilBuddy](https://github.com/anttiluode/LilBuddy). MIT code license. Model licenses apply separately.
+
+## Same-view test and AI reports · v5.4
+
+Use the **How it works** tab for the field guide. Enable both explorers in silent or talk mode with a positive image gain and a real or shuffled bridge. Let each get a measurement. Select A or B and check **Same-view test**. Hold the source first to keep a particular scene. The test captures its latest raw view at the next worker boundary. The last live cards stay frozen below the test.
+
+Six rounds run at the Qwen interval on copies of the original histories. Each round measures the same pixels twice. The bodies, messages, live memories and paintings wait. The session clock and cooldowns continue. Uncheck to resume. The latest result stays available until a new trial or restart, and is written to last_test.json inside the chosen world folder.
+
+The table reports A/B cosine similarity for image-only deltas, immediate responses with feedback, the evolving slow memories, and a zero-feedback control initialized from those same memories. The control accumulates image-only deltas. It differs from the longer passive history in the live cards. A dash means undefined. In talk mode with Qwen chooses enabled, identical prompts score a four-action ballot without names, notebooks, baseline adjustment, fatigue or execution. A divergence can reflect history or numerical sensitivity. Repeat with zero gain and other scenes.
+
+**Copy report for AI** copies a live snapshot plus the most recent trial if available. Images and trails are excluded. Check the separate option to include notebook and message text. Clipboard fallback provides selectable text. No report is sent automatically.

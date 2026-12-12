@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageDraw
+from paired import Trial
 from executive import Executive
 from social import Notebook, request, hear, sight, steer
 from engine import Engine,Room,MOVES,LABELS
@@ -48,6 +49,7 @@ class Mind:
         self.exec=Executive()
         self.book=Notebook()
         self.direct=False
+        self.view=None
         self.sample=None; self.sample_step=None
         self.fatigue=0.
         self.delta=self.memory=self.signal=self.mean=None
@@ -88,6 +90,8 @@ class Session:
         self.cfg=defaults.copy()
         self.lock=threading.Lock()
         self.commands={}
+        self.testing=None
+        self.trial=None
         self.questions={'A':[], 'B':[]}
         self.since=time.monotonic()
         self.count=0
@@ -101,6 +105,17 @@ class Session:
 
     def control(self,d):
         with self.lock:
+            if 'test' in d:
+                if d['test'] is False:
+                    self.testing=None
+                elif (d['test'] in ('A','B') and not self.testing and self.ready()):
+                    self.testing=d['test']
+                    self.trial=None
+                    self.data.pop('trial',None)
+                    self.data.pop('preview',None)
+                else: raise ValueError('Need two visual histories')
+                return
+            if self.testing and d.get('key')!='paused': raise ValueError('Test running')
             if 'key' in d:
                 key=d['key']
                 value=checked(key,d['value'])
@@ -127,9 +142,36 @@ class Session:
                 and self.count<c['limit'] and len(self.room.objects)-len(self.room.photos)<100
                 and time.monotonic()>=self.until)
 
+    def ready(self):
+        return (self.cfg['two'] and self.cfg['mode']!='eye' and self.cfg['bridge']!='off'
+                and self.cfg['gain']>0 and not self.cfg['paused']
+                and all(self.previous.get(k)==self.cfg[k] for k in ('mode','two','scene','bridge','gain','frame'))
+                and all(m.memory is not None and m.view is not None and m.strength>0 for m in self.people))
+
+    def test_tick(self,c):
+        with self.lock:
+            if not self.testing or self.cfg!=c: return
+            if self.trial is None:
+                self.trial=Trial(self.people,self.testing,c,self.data['step'])
+                self.data.update(trial=self.trial.report,preview=self.trial.thumbnail)
+            t=self.trial
+        if t.report['complete'] or time.monotonic()<t.next: return
+        self.update(status=f"Same view · measuring pair {len(t.report['samples'])+1}/{t.report['rounds']}")
+        try:
+            t.advance(self.engine)
+        except Exception:
+            with self.lock:
+                if self.trial is t: self.testing=None
+            raise
+        with self.lock:
+            if self.trial is not t: return
+            self.data.update(trial=t.report,status='Test complete · uncheck to resume' if t.report['complete'] else 'Waiting for next pair')
+            self.since=time.monotonic()
+        (self.folder/'last_test.json').write_text(json.dumps(t.report,indent=2),encoding='utf8')
+
     def state(self):
         with self.lock:
-            return dict(self.data,build='5.3',busy_seconds=int(time.monotonic()-self.since),
+            return dict(self.data,build='5.4',testing=self.testing,ready=self.ready(),busy_seconds=int(time.monotonic()-self.since),
                         inbox={n:len(q) for n,q in self.questions.items()},cfg=self.cfg.copy(),painted=self.count,
                         remaining=max(0,math.ceil(self.until-time.monotonic())),
                         seconds=max(0,int(self.started+self.cfg['minutes']*60-time.monotonic())))
@@ -205,6 +247,10 @@ class Session:
             self.event('Time limit reached. Resume starts a fresh time window.')
             return
         if c['paused']: return
+        if self.testing:
+            self.test_tick(c)
+            return
+        self.trial=None
         if any(c[k]!=self.previous.get(k) for k in ('bridge','mode','gain','frame','scene')):
             for m in self.people:
                 # A new sensory condition invalidates vectors, not conversation history.
@@ -238,7 +284,7 @@ class Session:
         i=self.data['step']%2 if c['two'] else 0
         m=self.people[i]; other=self.people[1-i] if c['two'] else None
         with self.lock:
-            if self.cfg!=c: return
+            if self.cfg!=c or self.testing: return
             action,msg=self.commands.pop(m.name,('',''))
             if not action and c['mode']=='talk' and self.questions[m.name]:
                 action,msg='ask',self.questions[m.name][0]
@@ -333,7 +379,7 @@ class Session:
                 if c['share'] and m.eye: context+='\nClassifier guess: '+m.eye[0]
                 self.update(status=m.name+' · choosing an action')
                 probs=self.engine.decide(m,options,context)
-                with self.lock: valid=self.cfg==c and m.name not in self.commands and not self.questions[m.name]
+                with self.lock: valid=not self.testing and self.cfg==c and m.name not in self.commands and not self.questions[m.name]
                 if valid and time.monotonic()<self.started+c['minutes']*60:
                     pick=policy.choose(probs,time.monotonic(),step)
                     self.event(m.name+' chose '+pick)
@@ -381,7 +427,7 @@ class Session:
             m.question=''
         if due and c['share']: m.book.observe(m.eye)
         if not c['share']: m.book.images.clear()
-        with self.lock: unchanged=self.cfg==c
+        with self.lock: unchanged=not self.testing and self.cfg==c
         with self.lock: waiting=(self.questions['A'] or (c['two'] and self.questions['B'])) and c['mode']=='talk'
         if unchanged and (action=='paint' or not waiting) and time.monotonic()<self.started+c['minutes']*60 and self.allowed(c) and (action=='paint' or pick=='paint' or (due and c['paint']=='auto' and now-self.started>=c['cooldown'])):
             self.place(m,other,c,'manual' if action=='paint' else 'vote' if pick=='paint' else 'timer')
@@ -421,6 +467,7 @@ class Session:
         m.move=LABELS[j]
         m.trail=(m.trail+[m.pose.tolist()])[-250:]
         buf=io.BytesIO(); views[0].save(buf,'JPEG')
+        m.view=views[0]
         current=base64.b64encode(buf.getvalue()).decode()
         if due:
             m.sample=current; m.sample_step=self.data['step']
