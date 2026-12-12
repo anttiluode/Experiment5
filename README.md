@@ -19,7 +19,7 @@ The first use of each model may download weights from Hugging Face. Eye mode loa
 
 ## Valley and observation controls
 
-**Valley** is the default CPU-rendered environment. The trees, paths, river and skyline are decorative. Only photographs, paintings and active explorers affect collisions. The scenery reaches DeiT and can bias every downstream readout. Select **plain** for the original background. Switching worlds clears both memories but preserves poses and artwork.
+**Valley** is the default CPU-rendered environment. The trees, paths, river and skyline are decorative. Only photographs, paintings and active explorers affect collisions. The scenery reaches DeiT and can bias every downstream readout. Select **plain** for the original background. Switching worlds resets visual vectors and preserves conversations, poses and artwork.
 
 - **Hold** freezes one body while sampling continues. **Release** restores movement. Hold still permits paint and messages according to the other controls.
 - **Home** relocates one explorer to a safe spot near the gallery on its next active turn. It clears the trail and requests a fresh measurement, preserving memory. Use Clear memory separately for a clean comparison.
@@ -34,7 +34,7 @@ The first use of each model may download weights from Hugging Face. Eye mode loa
 | silent | Adds periodic image-vector measurements in Qwen on a fixed text carrier. No decoding, language votes or chat history |
 | talk | Same visual measurements plus on-demand Ask and optional proactive messages |
 
-Enable B alternates A and B on one worker. B leaves the scene when disabled and keeps its position unless blocked on return. The dashboard shows each last observation before the displayed next move. The two snapshots are asynchronous. The map and distance are for the viewer. Changing the loop, bridge or gains clears both memories. Clear memory resets one explorer in place.
+Enable B alternates A and B on one worker. B leaves the scene when disabled and keeps its position unless blocked on return. The dashboard shows each last observation before the displayed next move. The two snapshots are asynchronous. The map and distance are for the viewer. Changing the loop, bridge or gains resets visual vectors and retains both conversation notebooks. Clear memory resets one explorer in place.
 
 In talk mode the local clock is opt-in. Ask bypasses the proactive vote. Message me permits messages on the page only. Talk to peer enables the local text channel within eight units. There is no map, file access or external messaging tool available to the model. With the executive off, a proactive vote compares single-letter send and quiet probabilities. Sending requires at least 0.5 probability and 0.10 lift over that explorer's running baseline. The first vote calibrates it. When both destinations are available the program samples the recipient. Text can still be invented. Speech never feeds the visual measurement or the painter as a prompt.
 
@@ -69,6 +69,12 @@ Select **talk**, check **Enable B** and **Talk to peer**, and release both bodie
 - Each notebook keeps six user-channel entries and six partner entries, plus the explorer's own position at the last meeting. Partner prompts exclude the user-channel entries. The controller supplies task, visibility and recent bearing as text during social mode. **Share image labels** additionally supplies current and recent classifier guesses as text. Leave it off for vector-only image transfer. Previous messages can still contain guesses, so clear both memories between conditions.
 - The notebook lives in RAM. Steps record the task, visibility, bearing cue and guidance, without message text. These explicit skills demonstrate communication plumbing and programmed navigation. They do not establish that Qwen learned to seek another agent from pixels alone.
 
+## Reading the status bar
+
+Version 5.2 shows the step, worker task, elapsed seconds and pending questions. One worker serves both explorers. Loading SDXL or rendering can temporarily stop both views. A failed render disables painting and reports the error in Events. Other worker errors may pause the session.
+
+Each explorer can have four pending questions. Accepted questions survive settings changes and pause. An inactive explorer waits until enabled in talk mode. Failed model calls leave questions queued for retry on resume. This queue and the notebooks are in RAM and do not survive restarting Python. Use Clear memory to reset the notebook, after any queued questions are answered.
+
 ## Resource limits
 
 - Start with one explorer, 1200 ms rest after each step, 10 seconds between regular Qwen measurements per explorer and 90 seconds between proactive votes. Ask, painting requests and speech votes can trigger extra measurements. Generation uses a fresh per-call KV cache and at most 36 new tokens.
@@ -89,7 +95,7 @@ Painting uses the current weighted eye direction or the slow frame, through Expe
 
 ## First comparison
 
-Keep speech and paint off. Observe eye, then silent with frame gain zero. Compare real, shuffled and off. Check whether delta words vary with pictures. Repeat with feedback enabled. Mode switches reset memory but preserve position, so live differences are exploratory. Matched scenes and repeated trials are needed for causal claims.
+Keep speech and paint off. Observe eye, then silent with frame gain zero. Compare real, shuffled and off. Check whether delta words vary with pictures. Repeat with feedback enabled. Mode switches reset visual memory but preserve position and conversation, so live differences are exploratory. Matched scenes and repeated trials are needed for causal claims.
 
 Run `python -m unittest -v` for model-free session and hook tests. These do not measure neural grounding or GPU stability.
 

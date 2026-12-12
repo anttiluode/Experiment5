@@ -78,6 +78,8 @@ class Session:
         self.cfg=defaults.copy()
         self.lock=threading.Lock()
         self.commands={}
+        self.questions={'A':[], 'B':[]}
+        self.since=time.monotonic()
         self.count=0
         self.until=0
         self.started=time.monotonic()
@@ -102,6 +104,11 @@ class Session:
             if action in ('find','call','tell') and not (self.cfg['two'] and self.cfg['peer'] and self.cfg['mode']=='talk'): raise ValueError()
             if action=='ask' and (self.cfg['mode']!='talk' or not str(d.get('text','')).strip()): raise ValueError()
             if action=='paint' and not self.allowed(self.cfg): raise ValueError()
+            if action=='ask':
+                queue=self.questions[name]
+                if len(queue)>=4: raise ValueError('Inbox full')
+                queue.append(str(d['text'])[:300])
+                return
             if name in self.commands: raise ValueError('Command pending')
             self.commands[name]=(action,str(d.get('text',''))[:300])
 
@@ -112,12 +119,15 @@ class Session:
 
     def state(self):
         with self.lock:
-            return dict(self.data,cfg=self.cfg.copy(),painted=self.count,
+            return dict(self.data,build='5.2',busy_seconds=int(time.monotonic()-self.since),
+                        inbox={n:len(q) for n,q in self.questions.items()},cfg=self.cfg.copy(),painted=self.count,
                         remaining=max(0,math.ceil(self.until-time.monotonic())),
                         seconds=max(0,int(self.started+self.cfg['minutes']*60-time.monotonic())))
 
     def update(self,**values):
-        with self.lock: self.data.update(values)
+        with self.lock:
+            if 'status' in values: self.since=time.monotonic()
+            self.data.update(values)
 
     def event(self,text):
         self.update(events=([datetime.now().strftime('%H:%M:%S ')+text]+self.data['events'])[:30])
@@ -140,7 +150,14 @@ class Session:
         X,Z=spot
         seed=time.time_ns()%2147483647
         self.update(status='Painting for '+m.name+' · pause takes effect after this render')
-        picture=self.engine.paint(m,c,seed)
+        try:
+            picture=self.engine.paint(m,c,seed)
+        except Exception as error:
+            traceback.print_exc()
+            with self.lock: self.cfg['paint']='off'
+            self.event('Painting disabled after failure: '+str(error))
+            self.engine.release()
+            return
         path=self.folder/f'art_{seed}_{X:.5f}_{Z:.5f}.png'
         picture.save(path)
         self.room.objects.append((X,Z,picture))
@@ -179,7 +196,14 @@ class Session:
             return
         if c['paused']: return
         if any(c[k]!=self.previous.get(k) for k in ('bridge','mode','gain','frame','scene')):
-            for m in self.people: m.clear()
+            for m in self.people:
+                # A new sensory condition invalidates vectors, not conversation history.
+                book=m.book
+                m.clear()
+                book.pending=''
+                book.images.clear()
+                book.reset_nav()
+                m.book=book
             if self.task!='idle': self.mission('idle')
         if c['period']!=self.previous.get('period'):
             for person in self.people: person.exec.next=0
@@ -203,7 +227,12 @@ class Session:
         self.previous=c
         i=self.data['step']%2 if c['two'] else 0
         m=self.people[i]; other=self.people[1-i] if c['two'] else None
-        with self.lock: action,msg=self.commands.pop(m.name,('',''))
+        with self.lock:
+            if self.cfg!=c: return
+            action,msg=self.commands.pop(m.name,('',''))
+            if not action and c['mode']=='talk' and self.questions[m.name]:
+                action,msg='ask',self.questions[m.name][0]
+        m.question=''
         held=c['hold'+m.name]
         if action=='home':
             m.pose=spawn(self.room,-1 if m.name=='A' else 1,other)
@@ -273,7 +302,8 @@ class Session:
                     reply='Respond to the latest partner message.',
                     share='Tell your partner about a recent impression.')[direct]
         m.book.pending='' if direct else m.book.pending
-        self.update(status=m.name+(' · measuring Qwen' if due else ' · scanning'))
+        stage='answering' if m.question else 'speaking' if prompt else 'measuring Qwen' if due else 'scanning'
+        self.update(status=m.name+' · '+stage)
         scores=self.engine.step(m,views,c,due,prompt)
         pick=''
         if voting:
@@ -291,8 +321,9 @@ class Session:
                 if c['clock']: context+=' Local clock '+datetime.now().isoformat(timespec='minutes')
                 context+='\nRecent notes:\n'+m.book.context(True,c['share'])
                 if c['share'] and m.eye: context+='\nClassifier guess: '+m.eye[0]
+                self.update(status=m.name+' · choosing an action')
                 probs=self.engine.decide(m,options,context)
-                with self.lock: valid=self.cfg==c and m.name not in self.commands
+                with self.lock: valid=self.cfg==c and m.name not in self.commands and not self.questions[m.name]
                 if valid and time.monotonic()<self.started+c['minutes']*60:
                     pick=policy.choose(probs,time.monotonic(),step)
                     self.event(m.name+' chose '+pick)
@@ -330,11 +361,15 @@ class Session:
                     hear(other,m,step)
                     if direct!='reply': other.book.pending='reply'
                 m.last=m.reply
+            if m.question:
+                if not m.reply: self.event(m.name+' returned an empty answer')
+                with self.lock: self.questions[m.name].pop(0)
             m.question=''
         if due and c['share']: m.book.observe(m.eye)
         if not c['share']: m.book.images.clear()
         with self.lock: unchanged=self.cfg==c
-        if unchanged and time.monotonic()<self.started+c['minutes']*60 and self.allowed(c) and (action=='paint' or pick=='paint' or (due and c['paint']=='auto' and now-self.started>=c['cooldown'])):
+        with self.lock: waiting=(self.questions['A'] or (c['two'] and self.questions['B'])) and c['mode']=='talk'
+        if unchanged and (action=='paint' or not waiting) and time.monotonic()<self.started+c['minutes']*60 and self.allowed(c) and (action=='paint' or pick=='paint' or (due and c['paint']=='auto' and now-self.started>=c['cooldown'])):
             self.place(m,other,c,'manual' if action=='paint' else 'vote' if pick=='paint' else 'timer')
         self.room.pose=m.pose
         for k,p in enumerate(poses):
@@ -383,7 +418,7 @@ class Session:
         agents=self.data['agents'].copy()
         agents[m.name]=dict(record,executive=policy.report,saved=[item[2] for item in policy.saved],notes=m.book.context(True,c["share"]),image=current,sample=m.sample,trail=m.trail)
         if not other: agents.pop('B',None)
-        self.update(agents=agents,step=self.data['step']+1,status='Resting',
+        self.update(agents=agents,step=self.data['step']+1,status='Between steps',
                     objects=[[x,z] for x,z,_ in self.room.objects])
         log=self.folder/'steps.jsonl'
         if log.exists() and log.stat().st_size>8_000_000: log.replace(self.folder/'previous.jsonl')
@@ -418,7 +453,8 @@ def serve(session,port):
                 traceback.print_exc()
                 session.control(dict(key='paused',value=True))
                 session.update(status='Paused after error: '+str(e))
-                session.engine.release(True)
+                try: session.engine.release(True)
+                except Exception: traceback.print_exc()
             time.sleep(.25 if session.cfg['paused'] else session.cfg['delay']/1000)
     finally: server.shutdown(); server.server_close()
 

@@ -15,7 +15,7 @@ hr{border:0;border-top:1px solid #344243;margin:20px 0}
 img{display:block;width:min(100%,340px);margin:14px auto;border-radius:6px}
 canvas{width:100%;background:#101718;border-radius:8px}form{display:flex;gap:6px;margin:12px 0}form input{flex:1}
 #events{white-space:pre-wrap;max-height:330px;overflow:auto;overflow-wrap:anywhere}
-#status{color:#c3d6d3;overflow-wrap:anywhere}#error{color:#ffc585}
+#monitor{position:sticky;top:0;z-index:5;background:#101718;padding:8px 0;border-bottom:1px solid #496160}#status{color:#c3d6d3;overflow-wrap:anywhere}#error{color:#ffc585}
 @media(max-width:740px){main{grid-template-columns:1fr}body{padding:10px}aside{display:grid;grid-template-columns:1fr 1fr;gap:10px}label{flex-wrap:wrap}hr{display:none}}
 .ballot{font-size:13px;font-variant-numeric:tabular-nums;margin:12px 0}
 .ballot table{width:100%;text-align:right;border-collapse:collapse}
@@ -25,7 +25,7 @@ canvas{width:100%;background:#101718;border-radius:8px}form{display:flex;gap:6px
 .ballot td{padding:3px}
 </style>
 <header><div><small>EXPERIMENT 05 / LOCAL</small><h1>Field notes</h1></div><div class="row"><span id="budget"></span><button id="pause">Pause</button></div></header>
-<div id="status">Connecting…</div><div id="error"></div>
+<div id="monitor"><div id="status">Connecting…</div><div id="error"></div></div>
 <main><aside id="panel"></aside><div>
 <section><h2 id="modeTitle"></h2><div id="details"></div></section>
 <div id="cards"></div>
@@ -37,7 +37,7 @@ let state,editing=false
 async function send(data){
  try{
  let r=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
- if(!r.ok)throw Error('Control unavailable. Check mode, limits and cooldown.')
+ if(!r.ok)throw Error(data.action==='ask'?'Message not accepted. Check talk mode, pause and the four-message limit.':'Control unavailable. Check mode, limits and cooldown.')
  put('error','');return true
  }catch(e){put('error',String(e));return false}
 }
@@ -85,9 +85,11 @@ function render(s){
  }
  put('pause',c.paused?'Resume':'Pause')
  put('budget',s.seconds+'s left · '+s.painted+'/'+c.limit+' paintings · '+s.remaining+'s cooldown')
- put('status',(c.paused?'Paused · ':'')+s.status+' · step '+s.step)
+ const queued=Object.entries(s.inbox).filter(([n,count])=>count).map(([n,count])=>n+' × '+count+((c.mode!=='talk'||(n==='B'&&!c.two))?' (waiting for talk and active explorer)':''))
+ put('status','v'+s.build+' · step '+s.step+' · '+(c.paused?'Paused · ':'')+s.status+' · '+s.busy_seconds+'s'+(queued.length?' · Questions pending '+queued.join(', '):''))
+ if(!c.paused&&s.busy_seconds>=15)$('status').textContent+=' · Both views wait for this job'
  put('modeTitle',{eye:'Vision only',silent:'Silent Qwen',talk:'Conversation enabled'}[c.mode])
- put('details',{eye:'DeiT explores by visual fatigue. Qwen and painting are idle.',silent:'A fixed carrier measures the image effect. No text generation or speech votes.',talk:'Enable B and Talk to peer to use Find. Calls reach 16 units, speech reaches 8. Share image labels adds classifier words to chat prompts.'}[c.mode]+' Changing world, loop, link or gains resets both memories. Timer paints on schedule. Autonomous requires a vote.')
+ put('details',{eye:'DeiT explores by visual fatigue. Qwen and painting are idle.',silent:'A fixed carrier measures the image effect. No text generation or speech votes.',talk:'Enable B and Talk to peer to use Find. Calls reach 16 units, speech reaches 8. Share image labels adds classifier words to chat prompts.'}[c.mode]+' World, loop, link or gain changes reset visual vectors and keep notebooks. Timer paints on schedule. Autonomous requires a vote.')
  let active=c.executive&&c.mode==='talk'
  if(c.executive&&!active)$('details').textContent+=' Switch to talk for action votes.'
  if(active)$('details').textContent+=' Qwen chooses every '+c.period+'s when eligible. Speech has a separate cooldown.'
@@ -141,5 +143,5 @@ function render(s){
  let a=Object.values(s.agents)
  put('distance',c.two&&a.length===2?'Displayed separation · '+Math.hypot(a[0].pose[0]-a[1].pose[0],a[0].pose[1]-a[1].pose[1]).toFixed(2):'')
 }
-async function refresh(){try{state=await(await fetch('/state')).json();render(state)}catch(e){put('status',String(e))}finally{setTimeout(refresh,1000)}}refresh()
+async function refresh(){try{state=await(await fetch('/state',{signal:AbortSignal.timeout(6000)})).json();render(state)}catch(e){put('status',String(e))}finally{setTimeout(refresh,1000)}}refresh()
 </script>
